@@ -8,8 +8,11 @@ description:
              place, and its recorded pose at each arrival was within
              DELIVERY_PLACE_RADIUS_M of that place
     load     stable deck readings: empty before pick-up, at least
-             DELIVERY_MIN_PACKAGE_KG added at pick-up, still loaded on arrival at
-             drop-off, empty again after drop-off (all within DELIVERY_WEIGHT_TOL_KG);
+             DELIVERY_MIN_PACKAGE_KG (default 10 g: a letter counts) added at
+             pick-up, still loaded on arrival at drop-off, empty again after
+             drop-off. Those two checks allow DELIVERY_WEIGHT_TOL_KG, or half the
+             package weight if that is smaller (so a 10 g letter left on the deck
+             can't pass as unloaded);
              matches declared_weight_kg if the task gave one, within
              DELIVERY_DECLARED_TOL_FRAC of it (default 0.5: a declared 1 kg passes
              for 0.5-1.5 kg)
@@ -51,7 +54,7 @@ def _first_event(proof, type_, place, after=float("-inf")):
 def validate(ctx) -> Verdict:
     radius = _f("DELIVERY_PLACE_RADIUS_M", "1.0")
     tol = _f("DELIVERY_WEIGHT_TOL_KG", "0.1")
-    min_pkg = _f("DELIVERY_MIN_PACKAGE_KG", "0.05")
+    min_pkg = _f("DELIVERY_MIN_PACKAGE_KG", "0.01")
     decl_frac = _f("DELIVERY_DECLARED_TOL_FRAC", "0.5")
     proof, v = ctx.proof, Verdict(ok=True)
 
@@ -98,11 +101,14 @@ def validate(ctx) -> Verdict:
     arrived = at_drop[0] - empty
     after = at_drop[-1] - empty
     v.lines.append(f"  INFO  deck at start {empty:.3f} kg (reference for the other readings)")
-    v.check(loaded >= min_pkg, f"package loaded at pick-up: {loaded:.3f} kg (min {min_pkg:.2f})",
-            "no package was loaded at the pick-up place")
-    v.check(abs(arrived - loaded) <= tol, f"still loaded at drop-off: {arrived:.3f} kg",
+    if not v.check(loaded >= min_pkg, f"package loaded at pick-up: {loaded:.3f} kg (min {min_pkg:.3f})",
+                   "no package was loaded at the pick-up place"):
+        return v
+    w_tol = min(tol, loaded / 2)     # small packages: half their weight, else a left-on
+    v.check(abs(arrived - loaded) <= w_tol,   # letter would read as "unloaded"
+            f"still loaded at drop-off: {arrived:.3f} kg (within {w_tol:.3f})",
             "package weight changed in transit")
-    v.check(abs(after) <= tol, f"deck empty after drop-off: {after:.3f} kg",
+    v.check(abs(after) <= w_tol, f"deck empty after drop-off: {after:.3f} kg (within {w_tol:.3f})",
             "package was not unloaded at the drop-off place")
     declared = params.get("declared_weight_kg")
     if declared not in (None, ""):

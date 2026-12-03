@@ -72,6 +72,11 @@ def test_good_delivery_passes():
     assert v.ok, v.lines
 
 
+def test_letter_passes():
+    v = run(task(), proof(load_kg=0.012))       # a 12 g letter, minimum 10 g
+    assert v.ok, v.lines
+
+
 @pytest.mark.parametrize("t_kw,p_kw,reason", [
     ({}, {"task_id": 8}, "proof is for task 8, not 7"),
     ({"executor": "0x" + "1" * 40}, {}, "proof executor is not the task's executor"),
@@ -79,6 +84,8 @@ def test_good_delivery_passes():
     ({}, {"drop_xy": (DROP[0] + 5, DROP[1])}, "robot was not at the drop-off place"),
     ({}, {"unload": False}, "package was not unloaded at the drop-off place"),
     ({}, {"load_kg": 0.0}, "no package was loaded at the pick-up place"),
+    ({}, {"load_kg": 0.008}, "no package was loaded at the pick-up place"),
+    ({}, {"load_kg": 0.012, "unload": False}, "package was not unloaded at the drop-off place"),
 ])
 def test_bad_deliveries_rejected(t_kw, p_kw, reason):
     v = run(task(**t_kw), proof(**p_kw))
