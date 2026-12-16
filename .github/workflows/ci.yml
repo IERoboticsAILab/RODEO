@@ -58,6 +58,18 @@ jobs:
             source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash &&
             cd /repo/oracle &&
             python3 -m pytest -q -p no:pytest_ethereum -p no:cacheprovider tests'
+      - name: Bridge tests (in the bridge image)
+        run: |
+          docker run --rm --entrypoint bash \
+            -v "$PWD/dao-bridge/ros2-eth-bridge/ros2_ws/src/ros_eth_bridge:/pkg:ro" rodeo-bridge:ci -c '
+            cd /pkg && python3 -m pytest -q -p no:pytest_ethereum -p no:cacheprovider test'
+      - name: Agent tests (in the agent image)
+        run: |
+          docker run --rm --entrypoint bash -v "$PWD/robot-agent:/ra:ro" rodeo-agent:ci -c '
+            source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash &&
+            cd /ra/ros2_ws/src/rodeo_agent &&
+            PYTHONPATH=/ra/ros2_ws/src/rodeo_agent:/ra/ros2_ws/src/rodeo_common:$PYTHONPATH \
+            python3 -m pytest -q -p no:cacheprovider test'
       - name: org-web backend compiles
         run: python3 -m compileall -q dao-bridge/org-web/backend
       - name: Stack files are valid

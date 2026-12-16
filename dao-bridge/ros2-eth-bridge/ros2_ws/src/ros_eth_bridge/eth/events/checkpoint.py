@@ -70,7 +70,9 @@ class Checkpoint:
 
     def next_from_block(self, latest: int) -> int:
         """
-        Return the block number the poller should start from.
+        Return the block number the poller should start from: the first block
+        not yet read (older checkpoints stored the block of the last event, which
+        is simply read again; already-delivered events there are skipped).
 
         On the very first run (no checkpoint) returns *latest* so that only
         future events are delivered (no historical replay).
@@ -81,12 +83,20 @@ class Checkpoint:
         return max(0, int(fb))
 
     def update_cursor(self, block: int, log_index: int) -> None:
-        """Advance the cursor if *block/log_index* is newer than the stored one."""
-        cur = self.data["last_log"]
+        """Record the last event delivered, so a chunk read again doesn't deliver it twice."""
+        cur = self.data.setdefault("last_log", {"block": 0, "index": -1})
         if block > cur["block"] or (block == cur["block"] and log_index > cur["index"]):
             cur["block"] = block
             cur["index"] = log_index
-            self.data["from_block"] = block
+            if self.data.get("from_block") is None or block > int(self.data["from_block"]):
+                self.data["from_block"] = block
+
+    def advance_to(self, next_block: int) -> None:
+        """Every block before *next_block* has been read: start there next time.
+        Never moves backwards."""
+        fb = self.data.get("from_block")
+        if fb is None or next_block > int(fb):
+            self.data["from_block"] = int(next_block)
 
     def reset(self) -> None:
         """Reset cursor to block 0 and persist.

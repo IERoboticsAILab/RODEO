@@ -47,6 +47,17 @@ are `/panther/dao/...`.
    arrived. Transactions are still serialised by the per-wallet nonce lock.
 5. **Event checkpoint per namespace** (`~/.ros_eth/event_checkpoint_<ns>.json`),
    so several bridges on one machine don't share a cursor.
+   - **Saving progress:** the poller saves how far it has read after every block chunk it
+     read in full, whether or not the chunk held an event. Before, it saved only when an
+     event arrived. After a quiet day, every pass then re-read the whole day, about 1,000
+     RPC calls, so assignments arrived minutes late.
+   - **Errors:** a chunk that fails to read is read again on the next pass. A chunk the RPC
+     has pruned (`pruned history unavailable`) is skipped with an error, because no
+     retry can return it.
+   - **Event order:** each chunk is one `eth_getLogs` per contract, not one per event
+     type. Its events are delivered in chain order across all types. Delivering them
+     type by type used to drop a `TaskRejected` that sat below a `TaskAssigned` in the
+     same chunk.
 6. **Relative ABI paths** in `dao.yaml` (`abi/TaskManager.json`) resolve against
    the installed package.
 
