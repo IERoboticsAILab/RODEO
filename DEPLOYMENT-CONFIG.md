@@ -115,10 +115,26 @@ and services, and the bridge reads `dao.yaml`. The demo in
 The lab's IE Coin runs on **OP Sepolia** (chain id `11155420`, RPC
 `https://optimism-sepolia-rpc.publicnode.com`; `sepolia.optimism.io` rate-limits
 the whole stack per IP), explorer https://sepolia-optimism.etherscan.io,
-lab explorer https://iecoin.cyphy.life); see IERoboticsAILab/iecoin#1. Its
-Organization, ServiceManager and TaskManager are the code from before the
-on-chain time limits, so org-web keeps the limits (`task_timer.py`). The local
-Ganache settings stay the default; OP Sepolia is chosen per component:
+lab explorer https://iecoin.cyphy.life); see IERoboticsAILab/iecoin#1.
+
+RODEO's contracts there are **v2.1**, deployed on 2026-12-16 at block 52812091 by the
+operator `0xdB3E…0146`:
+
+| Contract | Address |
+|---|---|
+| IE Coin (UUPS proxy, kept) | `0x0235a0145303B013561FD1E9658F8eD8BA5629Bd` |
+| Organization | `0x0f0Fc74cDEcFb19217f49725292C95Fe1A9F8cC5` |
+| ServiceManager | `0x1cdFA5fE1fd174292c885Aadfc18231eb1fb14D3` |
+| TaskManager | `0xf8015ed59e96C1d6e6278e4Bcd1E91E00DE7a1e3` |
+
+The oracle is `0xE384…Ac4e`, and Logistics tasks have an on-chain limit of 900 s. The
+Organization was funded with 10,000 IEC.
+
+Retired (2026-11-18 to 12-16, history only): Organization `0xA012…d426`, ServiceManager
+`0x0C3C…87CA` and TaskManager `0xddB7…4978`. They predate the on-chain time limits, and
+finished task 10 blocked their payments (see below).
+
+The local Ganache settings stay the default; OP Sepolia is chosen per component:
 
 | Component | OP Sepolia settings | Key |
 |---|---|---|

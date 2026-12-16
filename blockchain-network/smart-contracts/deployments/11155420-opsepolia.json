@@ -1,0 +1,22 @@
+{
+  "chainId": 11155420,
+  "network": "opsepolia",
+  "timestamp": "2026-12-16T13:14:05.043Z",
+  "startBlock": 52812091,
+  "contracts": {
+    "IECoin": {
+      "address": "0x0235a0145303B013561FD1E9658F8eD8BA5629Bd"
+    },
+    "Organization": {
+      "address": "0x0f0Fc74cDEcFb19217f49725292C95Fe1A9F8cC5"
+    },
+    "ServiceManager": {
+      "address": "0x1cdFA5fE1fd174292c885Aadfc18231eb1fb14D3"
+    },
+    "TaskManager": {
+      "address": "0xf8015ed59e96C1d6e6278e4Bcd1E91E00DE7a1e3"
+    }
+  },
+  "oracle": "0xE38432ea907059d785954F17458722618B84Ac4e",
+  "logisticsTimeoutS": 900
+}

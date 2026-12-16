@@ -24,7 +24,10 @@
 
 x-chain: &chain
   RPC_URL: ${RPC_URL:-https://optimism-sepolia-rpc.publicnode.com}
-  ORGANIZATION_ADDRESS: ${ORGANIZATION_ADDRESS:-0xA0121b301f86e54d0E9Df8A5BDFF506C5815d426}
+  # v2.1 contracts (2026-12-16, DEPLOYMENT-CONFIG.md "Moving OP Sepolia to the v2.1 contracts").
+  # Written here, not as ${VAR:-default}: a stale address in the Portainer env must not
+  # quietly point the stack at the old contracts.
+  ORGANIZATION_ADDRESS: "0x0f0Fc74cDEcFb19217f49725292C95Fe1A9F8cC5"
   IECOIN_ADDRESS: ${IECOIN_ADDRESS:-0x0235a0145303B013561FD1E9658F8eD8BA5629Bd}
 
 services:
@@ -42,8 +45,8 @@ services:
       WALLET_RPC_URL: ${WALLET_RPC_URL:-https://optimism-sepolia-rpc.publicnode.com}
       WALLET_CHAIN_NAME: OP Sepolia
       DEV_FAUCET: "0"
-      IECOIN_DEPLOY_BLOCK: ${START_BLOCK:-51608886}
-      ORG_START_BLOCK: ${START_BLOCK:-51608886}
+      IECOIN_DEPLOY_BLOCK: "51608886"     # the token's deploy block (its transfer history)
+      ORG_START_BLOCK: "52812091"         # the v2.1 contracts' deploy block
       ORG_TASK_TIMEOUTS: ${ORG_TASK_TIMEOUTS:-Logistics=900}
       ORG_TIMER_EVERY_S: "10"
       ORG_LOG_CHUNK: "2000"
@@ -75,8 +78,8 @@ services:
       ROS_DOMAIN_ID: "40"
       RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
       CYCLONEDDS_URI: '<CycloneDDS><Domain Id="any"><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>100</MaxAutoParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>'
-      TASK_MANAGER_ADDRESS: ${TASK_MANAGER_ADDRESS:-0xddB7727600b2C3DD22737Bce371C6EdBC3184978}
-      SERVICE_MANAGER_ADDRESS: ${SERVICE_MANAGER_ADDRESS:-0x0C3CCc95c02b4768706F0a2Bb53333E7d64587CA}
+      TASK_MANAGER_ADDRESS: "0xf8015ed59e96C1d6e6278e4Bcd1E91E00DE7a1e3"
+      SERVICE_MANAGER_ADDRESS: "0x1cdFA5fE1fd174292c885Aadfc18231eb1fb14D3"
       ORACLE_ADDRESS: ${ORACLE_ADDRESS:-0xE38432ea907059d785954F17458722618B84Ac4e}
       ORACLE_PRIVATE_KEY: ${ORACLE_PRIVATE_KEY:?set ORACLE_PRIVATE_KEY in the stack env}
       ADDRESSES_JSON: /workspace/addresses.json
@@ -88,7 +91,7 @@ services:
       CLOCK_TOLERANCE_SEC: "5"
       EXPIRE_EVERY_SEC: "15"
       EVENT_POLL_SEC: "10"
-      START_BLOCK: ${START_BLOCK:-51608886}
+      START_BLOCK: "52812091"             # the v2.1 contracts' deploy block
       LOG_CHUNK: "10000"
       LEGACY_PROOFS: "1"
       STATE_DIR: /workspace/state

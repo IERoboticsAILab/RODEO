@@ -8,9 +8,9 @@ chain:
   chain_id: 11155420
 contracts:
   iecoin: "0x0235a0145303B013561FD1E9658F8eD8BA5629Bd"
-  organization: "0xA0121b301f86e54d0E9Df8A5BDFF506C5815d426"
-  task_manager: "0xddB7727600b2C3DD22737Bce371C6EdBC3184978"
-  service_manager: "0x0C3CCc95c02b4768706F0a2Bb53333E7d64587CA"
+  organization: "0x0f0Fc74cDEcFb19217f49725292C95Fe1A9F8cC5"
+  task_manager: "0xf8015ed59e96C1d6e6278e4Bcd1E91E00DE7a1e3"
+  service_manager: "0x1cdFA5fE1fd174292c885Aadfc18231eb1fb14D3"
 abi_paths:
   iecoin: "abi/IECoin.json"
   organization: "abi/Organization.json"
