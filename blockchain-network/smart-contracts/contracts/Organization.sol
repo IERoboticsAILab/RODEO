@@ -10,6 +10,7 @@ interface ITaskManager {
     function completeTask(uint256 taskId) external;
     function assignTaskExecutor(uint256 taskId, address executor, uint256 reward) external;
     function getTotalTasks() external view returns (uint256);
+    function isAssignable(uint256 taskId) external view returns (bool);
     function _unassignTask(uint256 taskId) external;
     function removeTask(uint256 taskId) external;
     function setOracle(address _oracle) external;
@@ -36,6 +37,11 @@ contract Organization is Ownable {
     mapping(uint256 => uint256) public taskToService;
     mapping(uint256 => uint256) public serviceToTask;
 
+    /// A follow-on assignment failed; the action that triggered it (a verdict, an
+    /// unassignment, a registration) went through anyway. The task keeps waiting.
+    event AssignmentSkipped(uint256 indexed taskId, uint256 indexed serviceId, string reason);
+    event Withdrawn(address indexed to, uint256 amount);
+
     constructor(
         address tokenAddress
     ) Ownable(msg.sender) {
@@ -47,9 +53,19 @@ contract Organization is Ownable {
         bool ok = token.transferFrom(msg.sender, address(this), amount);
         require(ok, "Deposit transfer failed");
 
-        // allow TaskManager to pull up to `amount` from this contract
-        ok = token.approve(address(taskManager), amount);
+        // allow TaskManager to pull `amount` more from this contract (added to what is
+        // left of the allowance: approve() alone would replace it)
+        ok = token.approve(address(taskManager), token.allowance(address(this), address(taskManager)) + amount);
         require(ok, "Approve failed");
+    }
+
+    /// Move IEC out of this contract, e.g. when the organization moves to new contracts.
+    /// Escrowed task rewards are held by the TaskManager, not here, so they can't be taken.
+    function withdraw(address to, uint256 amount) external onlyOwner {
+        require(to != address(0), "Zero address");
+        bool ok = token.transfer(to, amount);
+        require(ok, "Withdraw failed");
+        emit Withdrawn(to, amount);
 
     }
 
@@ -172,87 +188,82 @@ contract Organization is Ownable {
         tryAssignTaskForService(svcId);
     }
 
+    /// A new or re-activated task: give it to the cheapest free matching service.
     function assignTask(uint256 taskId) internal {
-    (
-        ,
-        bytes32 taskCategory,
-        bytes32 taskType,
-        bool taskActive,
-        uint256 reward
-    ) = taskManager.getTaskMeta(taskId);
+        if (!taskManager.isAssignable(taskId) || taskToService[taskId] != 0) return;
+        (, bytes32 taskCategory, bytes32 taskType, , uint256 reward) = taskManager.getTaskMeta(taskId);
 
-    if (!taskActive) return;
+        uint256 count = serviceManager.getServiceCount();
+        address bestCreator = address(0);
+        uint256 lowestPrice = type(uint256).max;
+        uint256 bestServiceId;
 
-    uint256 count = serviceManager.getServiceCount();
-    address bestCreator = address(0);
-    uint256 lowestPrice = type(uint256).max;
-    uint256 bestServiceId;
-
-    for (uint256 i = 0; i < count; i++) {
-        (
-            uint256 serviceId,
-            bytes32 serviceCategory,
-            bytes32 serviceType,
-            uint256 price,
-            address creator,
-            bool active,
-            bool busy
-        ) = serviceManager.getServiceMeta(i+1);
-    if (serviceToTask[serviceId] != 0) continue;
-    if (
-        active && !busy &&
-        serviceCategory == taskCategory &&
-        serviceType == taskType &&
-        price<=reward &&
-        price < lowestPrice
-        ) {
-        lowestPrice = price;
-        bestCreator = creator;
-        bestServiceId = serviceId;
+        for (uint256 i = 0; i < count; i++) {
+            (
+                uint256 serviceId,
+                bytes32 serviceCategory,
+                bytes32 serviceType,
+                uint256 price,
+                address creator,
+                bool active,
+                bool busy
+            ) = serviceManager.getServiceMeta(i + 1);
+            if (serviceToTask[serviceId] != 0) continue;
+            if (
+                active && !busy &&
+                serviceCategory == taskCategory &&
+                serviceType == taskType &&
+                price <= reward &&
+                price < lowestPrice
+            ) {
+                lowestPrice = price;
+                bestCreator = creator;
+                bestServiceId = serviceId;
+            }
+        }
+        if (bestCreator != address(0)) {
+            _assign(taskId, bestServiceId, bestCreator, lowestPrice);
         }
     }
-    if (bestCreator != address(0)) {
-        taskToService[taskId] = bestServiceId;
-        serviceToTask[bestServiceId] = taskId;
-        taskManager.assignTaskExecutor(taskId, bestCreator, lowestPrice);
-        serviceManager.setBusy(bestServiceId, true);
-    }
-    }
 
-    /// look for the single highest‐reward task this new service can execute
+    /// A service became free (registered, re-activated, its task finished or was
+    /// cancelled): give it the highest-reward waiting task it can do (the oldest on a tie).
     function tryAssignTaskForService(uint256 serviceId) internal {
-        ( uint256 svcId, bytes32 svcCat, bytes32 svcType, uint256 price, address svcCreator, bool active, bool busy ) 
+        (uint256 svcId, bytes32 svcCat, bytes32 svcType, uint256 price, address svcCreator, bool active, bool busy)
             = serviceManager.getServiceMeta(serviceId);
-        if (!active || busy) return;
+        if (!active || busy || serviceToTask[svcId] != 0) return;
 
         uint256 taskCount = taskManager.getTotalTasks();
         uint256 bestTaskId;
         uint256 highestReward;
 
         for (uint256 i = 0; i < taskCount; i++) {
-            ( uint256 tId, bytes32 tCat, bytes32 tType, bool tActive, uint256 reward ) 
-                = taskManager.getTaskMeta(i+1);
-            if (taskToService[tId] != 0) continue;
-            if (
-                tActive
-                && tCat == svcCat
-                && tType == svcType
-                && reward >= price
-                && reward > highestReward
-            ) {
+            uint256 tId = i + 1;
+            // only tasks waiting for an executor: never a finished or assigned one
+            if (taskToService[tId] != 0 || !taskManager.isAssignable(tId)) continue;
+            (, bytes32 tCat, bytes32 tType, , uint256 reward) = taskManager.getTaskMeta(tId);
+            if (tCat == svcCat && tType == svcType && reward >= price && reward > highestReward) {
                 highestReward = reward;
                 bestTaskId = tId;
             }
         }
-
-        if (highestReward > 0) {
-            taskToService[bestTaskId] = svcId;
-            serviceToTask[svcId] = bestTaskId; 
-            // assign executor = the service’s creator; pay out at service price
-            taskManager.assignTaskExecutor(bestTaskId, svcCreator, price);
-            serviceManager.setBusy(serviceId, true);
+        if (bestTaskId != 0) {
+            _assign(bestTaskId, svcId, svcCreator, price);
         }
     }
 
-
+    /// Assign, or skip with an event. This runs inside other actions (a verdict, an
+    /// unassignment, a registration): a failed assignment must not undo them. (On the
+    /// old contracts one unassignable task made every approval revert.)
+    function _assign(uint256 taskId, uint256 serviceId, address executor, uint256 price) internal {
+        try taskManager.assignTaskExecutor(taskId, executor, price) {
+            taskToService[taskId] = serviceId;
+            serviceToTask[serviceId] = taskId;
+            serviceManager.setBusy(serviceId, true);
+        } catch Error(string memory reason) {
+            emit AssignmentSkipped(taskId, serviceId, reason);
+        } catch {
+            emit AssignmentSkipped(taskId, serviceId, "assignment failed");
+        }
+    }
 }

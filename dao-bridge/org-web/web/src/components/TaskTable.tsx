@@ -98,6 +98,9 @@ export default function TaskTable({
                 : row.rewardWei != null
                 ? formatUnitsString(row.rewardWei, 18, 4)
                 : "0";
+                // an executed task is finished: nothing to do (re-activating one used to put
+                // it back in the queue for good and made every later approval revert)
+                const done = row.status === 2;
                 const action: TaskAction = row.status === 1 ? "unassign" : row.active ? "remove" : "activate";
                 const label = row.status === 1 ? "Unassign" : row.active ? "Deactivate" : "Activate";
             return (
@@ -121,7 +124,11 @@ export default function TaskTable({
                 </td>
                 <td className="td">
                   <div className="flex gap-2">
-                    <button className="btn focus-ring" onClick={() => onAction && onAction(row.id, action)}>{label}</button>
+                    {done ? (
+                      <span className="text-xs text-gray-500">done</span>
+                    ) : (
+                      <button className="btn focus-ring" onClick={() => onAction && onAction(row.id, action)}>{label}</button>
+                    )}
                   </div>
                 </td>
               </tr>

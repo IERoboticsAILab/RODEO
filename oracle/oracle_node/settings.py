@@ -35,6 +35,9 @@ class Settings:
         self.start_block = int(os.environ.get("START_BLOCK", "0") or 0)
         self.log_chunk = int(os.environ.get("LOG_CHUNK", "10000"))
         self.event_poll_sec = float(os.environ.get("EVENT_POLL_SEC", "2") or 2)  # longer on a public RPC
+        # a verdict whose transaction failed is retried this many times, this far apart
+        self.verdict_retries = int(os.environ.get("VERDICT_RETRIES", "5") or 5)
+        self.verdict_retry_s = float(os.environ.get("VERDICT_RETRY_SEC", "30") or 30)
         self.state_dir = os.environ.get("STATE_DIR", str(Path(__file__).parent.parent / "state"))
         # ORACLE_WATCH=0: console only, no chain watcher (e.g. next to the ROS 2 oracle)
         self.watch = os.environ.get("ORACLE_WATCH", "1") not in ("0", "false", "no")

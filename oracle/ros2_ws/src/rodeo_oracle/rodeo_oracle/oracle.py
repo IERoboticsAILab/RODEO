@@ -106,13 +106,48 @@ class RodeoOracle(Node):
         summary = "\n".join(verdict.lines)
         self.log.info(f"task {tid} validation summary\n{summary}\n"
                       + ("APPROVED" if verdict.ok else f"REJECTED: {verdict.reason}"))
-        if verdict.ok:
-            self.chain.approve(tid)
-        else:
-            self.chain.reject(tid, verdict.reason)
+        recorded = self._send_verdict(tid, verdict)
         self.pub.publish(String(data=json.dumps({
             "task_id": tid, "category": t.category, "task_type": t.task_type,
-            "ok": verdict.ok, "reason": verdict.reason, "lines": verdict.lines})))
+            "ok": verdict.ok, "reason": verdict.reason, "lines": verdict.lines,
+            "recorded": recorded})))
+
+    def _send_verdict(self, tid: int, verdict, attempt: int = 1) -> bool:
+        """Send the verdict; True once it is on chain. A failed transaction (it would
+        revert, or it reverted) is retried VERDICT_RETRIES times, VERDICT_RETRY_SEC apart,
+        since the state that blocks it may clear; then it is logged for a person. It is
+        never logged as done when it isn't: on 2026-12-16 the approval of task 12
+        reverted on chain and the oracle printed "Approved task 12"."""
+        what = "approval" if verdict.ok else "rejection"
+        try:
+            if verdict.ok:
+                self.chain.approve(tid)
+            else:
+                self.chain.reject(tid, verdict.reason)
+            return True
+        except Exception as e:  # noqa: BLE001 - TxFailed, or the RPC
+            why = getattr(e, "reason", None) or str(e)[:200]
+            txh = getattr(e, "tx_hash", "")
+        try:
+            still = self.chain.is_inbox_for_this_oracle(self.chain.get_task(tid))
+        except Exception:  # noqa: BLE001
+            still = True
+        if not still:
+            self.log.warning(f"task {tid}: {what} not sent ({why}); the task no longer awaits a "
+                             "verdict (settled or unassigned meanwhile)")
+            return False
+        retries, every = self.settings.verdict_retries, self.settings.verdict_retry_s
+        if attempt <= retries:
+            self.log.error(f"task {tid}: {what} NOT recorded on chain: {why}"
+                           + (f" (tx {txh})" if txh else "")
+                           + f" - retry {attempt}/{retries} in {every:.0f} s")
+            t = threading.Timer(every, self._send_verdict, args=(tid, verdict, attempt + 1))
+            t.daemon = True
+            t.start()
+        else:
+            self.log.error(f"task {tid}: {what} NOT recorded on chain after {attempt} attempts: "
+                           f"{why} - needs a person (the task stays assigned)")
+        return False
 
     def _validate(self, t) -> Verdict:
         try:

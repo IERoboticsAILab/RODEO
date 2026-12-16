@@ -30,6 +30,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
 
+      - name: Contract tests (Hardhat, in the deployer image)
+        run: |
+          docker build -q -f blockchain-network/smart-contracts/docker/Dockerfile \
+            -t rodeo-deployer:ci blockchain-network/smart-contracts >/dev/null
+          docker run --rm --entrypoint sh rodeo-deployer:ci -c 'cd /app && npx hardhat test'
+
       - name: Build org-web
         run: >
           docker buildx build --load -t rodeo-org-web:ci

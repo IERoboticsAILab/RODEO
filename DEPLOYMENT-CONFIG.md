@@ -162,6 +162,67 @@ Organization (org-web, organization box) before posting tasks from it. Back to
 Ganache: the same commands without `--env-file`, `DAO_CONFIG`, `WALLET_PATH`,
 `ETH_POLL_INTERVAL_SEC` and `RODEO_WALLET`.
 
+## Moving OP Sepolia to the v2.1 contracts
+
+### Why
+
+The first OP Sepolia contracts (Organization `0xA012…d426`, TaskManager `0xddB7…4978`,
+ServiceManager `0x0C3C…87CA`) could re-activate a task that had already been verified.
+
+On 2026-12-11 task 10 was re-activated after it was verified. From then on:
+- every approval tried to assign task 10 to the freed robot;
+- the assignment reverted with "Already assigned", and the approval reverted with it;
+- the robot delivered and was never paid. Task 12's approval failed this way.
+
+Task 10 can't be removed, unassigned or deactivated on those contracts.
+
+### What v2.1 changes
+
+- Finished tasks can't be re-activated.
+- Matching only looks at tasks that are waiting for an executor.
+- A failed follow-on assignment can no longer undo the verdict or the unassignment that triggered it.
+- A verdict needs a submitted proof.
+- The Organization has an owner-only `withdraw`.
+- On-chain time limits are included. org-web and the oracle detect them and switch on their own.
+
+### What stays and what is new
+
+- **Kept:** the IE Coin and every wallet's balance.
+- **New:** the Organization, ServiceManager and TaskManager, deployed by the same owner wallet. Task numbers start again at 1.
+- **History:** the old contracts stay on chain and their tasks stay readable on the explorer.
+- **Stranded:** the IEC left in the old Organization (8,800) and in the old TaskManager's escrow (800). The old contracts have no way to release them.
+
+### Steps
+
+Run them in a quiet window, with no task running.
+
+1. **Deploy**, on a machine with this repo and Docker. The owner key is org-web's operator key, read from the prompt without echo:
+   ```bash
+   cd ~/rodeo-ros2/blockchain-network/smart-contracts
+   docker build -q -f docker/Dockerfile -t rodeo-deployer .
+   read -rs -p "organization owner key: " K; echo
+   docker run --rm -e PRIVATE_KEY_ORGANIZATION="$K" \
+     -e IECOIN_ADDRESS=0x0235a0145303B013561FD1E9658F8eD8BA5629Bd \
+     -e ORACLE_ADDRESS=0xE38432ea907059d785954F17458722618B84Ac4e \
+     -e LOGISTICS_TIMEOUT_S=900 -e DEPOSIT_IEC=0 \
+     -v "$PWD/deployments:/app/deployments" --entrypoint sh rodeo-deployer \
+     -c 'npx hardhat run --network opsepolia scripts/deploy-on-existing-token.js'
+   unset K
+   ```
+   It prints the three new addresses and the block it deployed at. It also saves them to `deployments/11155420-opsepolia.json`.
+2. **Fund the new Organization.** In org-web's organization box, deposit IEC from the owner wallet, or set `DEPOSIT_IEC` in step 1.
+3. **Put the new addresses everywhere:**
+   - `deploy/portainer-stack.yml`: `ORGANIZATION_ADDRESS`, `TASK_MANAGER_ADDRESS`, `SERVICE_MANAGER_ADDRESS`, and `START_BLOCK` = the deploy block. Pushing to `main` deploys org-web and the oracle on colossus.
+   - `dao-bridge/ros2-eth-bridge/docker/configs/dao.opsepolia.yaml`: `organization`, `task_manager`, `service_manager`.
+   - `dao-bridge/org-web/.env.opsepolia.example` and `oracle/docker/.env.opsepolia.example`.
+4. **Robots:** release a tag, e.g. `v2.1.0`, and point each robot's `RODEO_REF` at it. The bridge's checkpoint can stay. Its agent registers its services on the new contracts when it restarts.
+5. **Check:**
+   - one delivery all the way to payment;
+   - a rejected task that is re-activated runs again;
+   - org-web shows no "Activate" on executed tasks;
+   - the oracle logs `Approved task N (block …)`.
+6. **Record:** in the table above, replace the old addresses with the new ones, and keep the old ones in a line below it for the explorer.
+
 ## Quick Update Script
 
 `scripts/update-addresses.sh` updates the oracle, org-web and bridge configs in

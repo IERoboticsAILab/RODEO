@@ -106,6 +106,14 @@ contract TaskManager {
         emit TaskExpired(taskId, d);
     }
 
+    /// True when the organization may assign this task now: active and not yet
+    /// assigned. A finished (Executed) or assigned task is never assignable.
+    function isAssignable(uint256 taskId) public view returns (bool) {
+        if (taskId == 0 || taskId > tasks.length) return false;
+        Task storage task = tasks[taskId - 1];
+        return task.active && task.status == TaskStatus.Unassigned;
+    }
+
     function getTaskMeta(uint256 taskId) external view returns (uint256 tId, bytes32 categoryHash, bytes32 taskTypeHash, bool active, uint256 reward) {
         //Task storage task = tasks[taskId];
         require(taskId > 0 && taskId <= tasks.length, "Invalid task ID");
@@ -195,6 +203,10 @@ contract TaskManager {
         Task storage task = tasks[taskId - 1];
         require(msg.sender == task.creator, "Only creator can activate tasks");
         require(!task.active, "Task already active");
+        // only a task waiting for an executor can be re-opened: re-activating a finished
+        // task put it back in the queue for good (it could never be assigned, removed or
+        // unassigned again) and made every later approval revert with "Already assigned"
+        require(task.status == TaskStatus.Unassigned, "Task is assigned or already executed");
 
         // pull reward again from creator to escrow
         require(token.allowance(task.creator, address(this)) >= task.reward, "Allowance too low");
@@ -243,12 +255,14 @@ contract TaskManager {
         require(msg.sender == oracle, "Only oracle");
         require(taskId > 0 && taskId <= tasks.length, "Invalid task ID");
         Task storage t = tasks[taskId - 1];
+        // a verdict only for an assigned task whose executor submitted a proof
+        require(t.active && t.status == TaskStatus.Assigned, "Task not awaiting a verdict");
+        require(proofAt[taskId] != 0, "No proof submitted");
 
         if (ok) {
             t.verified = true;
-            this.completeTask(taskId);
+            this.completeTask(taskId);          // pays and emits TaskRewardPaid once
             emit TaskVerified(taskId);
-            emit TaskRewardPaid(taskId, t.executor, t.reward);
         } else {
             // revert to Unassigned and refund via the existing unassign path
             t.verified = false;
