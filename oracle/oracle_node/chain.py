@@ -37,6 +37,23 @@ class Task:
                     bool(t[10]), t[11] or "", t[12], bool(t[13]))
 
 
+class TxFailed(Exception):
+    """A transaction would revert, or was mined and reverted (receipt status 0)."""
+
+    def __init__(self, reason: str, tx_hash: str = ""):
+        super().__init__(reason)
+        self.reason = reason
+        self.tx_hash = tx_hash
+
+
+def _revert_reason(exc) -> str:
+    text = str(exc)
+    for marker in ("execution reverted: ", "reverted with reason string "):
+        if marker in text:
+            return text.split(marker, 1)[1].strip(" '\"")[:200]
+    return text[:200]
+
+
 def _get_logs(event, from_block: int, to_block: int, argument_filters=None) -> list:
     """event.get_logs over a block range, for web3 6 (fromBlock) and 7 (from_block)."""
     try:
@@ -80,7 +97,11 @@ class ChainClient:
         gas_price = s.gas_price_override or max(self.web3.eth.gas_price, s.min_gas_price)
         try:
             gas_est = fn.estimate_gas({"from": self.oracle_addr})
-        except Exception as e:  # noqa: BLE001
+        except ContractLogicError as e:
+            # the contract says it would revert: sending it only burns gas (on 2026-12-16
+            # the approval of task 12 was sent anyway, reverted, and was logged "Approved")
+            raise TxFailed(_revert_reason(e)) from e
+        except Exception as e:  # noqa: BLE001 - an RPC problem, not a revert
             print(f"Gas estimation failed: {e}; using 500000")
             gas_est = 500000
         tx = fn.build_transaction({"from": self.oracle_addr, "nonce": nonce,
@@ -88,16 +109,30 @@ class ChainClient:
         signed = self.web3.eth.account.sign_transaction(tx, private_key=self.oracle_key)
         txh = self.web3.eth.send_raw_transaction(signed.raw_transaction)
         self._last_nonce = nonce
-        return self.web3.eth.wait_for_transaction_receipt(txh)
+        rcpt = self.web3.eth.wait_for_transaction_receipt(txh)
+        if int(rcpt["status"]) != 1:
+            raise TxFailed(self._why_reverted(tx, rcpt), Web3.to_hex(txh))
+        return rcpt
+
+    def _why_reverted(self, tx, rcpt) -> str:
+        """Replay a mined, reverted transaction on the state before its block for the reason."""
+        try:
+            self.web3.eth.call({k: tx[k] for k in ("from", "to", "data", "gas") if k in tx},
+                               int(rcpt["blockNumber"]) - 1)
+        except Exception as e:  # noqa: BLE001
+            return _revert_reason(e)
+        return "reverted (no reason given)"
 
     def approve(self, task_id: int):
-        self.send_tx(self.tm.functions.oracleFulfill(task_id, True, ""))
-        print(f"Approved task {task_id}")
+        """Raises TxFailed if the approval didn't go through."""
+        rcpt = self.send_tx(self.tm.functions.oracleFulfill(task_id, True, ""))
+        print(f"Approved task {task_id} (block {rcpt['blockNumber']})")
 
     def reject(self, task_id: int, reason: str):
+        """Raises TxFailed if the rejection didn't go through."""
         reason = (reason or "")[:128]
-        self.send_tx(self.tm.functions.oracleFulfill(task_id, False, reason))
-        print(f"Rejected task {task_id} with reason, {reason}")
+        rcpt = self.send_tx(self.tm.functions.oracleFulfill(task_id, False, reason))
+        print(f"Rejected task {task_id} with reason, {reason} (block {rcpt['blockNumber']})")
 
     def expire_overdue(self) -> list:
         """Send TaskManager.expireTask for every assigned task past its execution time

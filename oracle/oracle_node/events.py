@@ -5,6 +5,12 @@ import traceback
 from .chain import _get_logs
 
 
+def _is_pruned(exc: Exception) -> bool:
+    """The RPC dropped these blocks (e.g. publicnode: 'pruned history unavailable')."""
+    text = str(exc).lower()
+    return "pruned" in text or "history unavailable" in text or "missing trie node" in text
+
+
 class EventWatcher:
     """
     Polls TaskManager for oracle requests and verdicts with plain eth_getLogs over
@@ -67,7 +73,15 @@ class EventWatcher:
                 latest = self.web3.eth.block_number
                 while cursor <= latest and not self.stop_event.is_set():
                     hi = min(latest, cursor + self.chunk - 1)
-                    self.poll(cursor, hi, on_request, on_verified, on_rejected)
+                    try:
+                        self.poll(cursor, hi, on_request, on_verified, on_rejected)
+                    except Exception as e:  # noqa: BLE001
+                        if not _is_pruned(e):
+                            raise                  # retried next pass, from this range
+                        # the RPC no longer has these blocks: retrying can never succeed
+                        # (the Panther's bridge asked for one such range 409 times)
+                        print(f"Event watcher: blocks {cursor}-{hi} are no longer available "
+                              f"from this RPC (pruned history) - skipping them")
                     cursor = hi + 1
             except Exception:  # noqa: BLE001 - keep watching (the range is retried), but say why
                 print("Event watcher error:\n" + traceback.format_exc())

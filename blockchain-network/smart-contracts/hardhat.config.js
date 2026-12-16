@@ -28,5 +28,12 @@ export default {
       chainId: 1337,
       accounts,
     },
+    // OP Sepolia: only the organization owner's key (org-web's wallet) is needed, for
+    // scripts/deploy-on-existing-token.js
+    opsepolia: {
+      url: process.env.OPSEPOLIA_RPC_URL || "https://sepolia.optimism.io",
+      chainId: 11155420,
+      accounts: [process.env.PRIVATE_KEY_ORGANIZATION].filter(Boolean),
+    },
   },
 };

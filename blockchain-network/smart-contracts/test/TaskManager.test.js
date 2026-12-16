@@ -252,7 +252,7 @@ it("second completion attempt fails after execution", async () => {
   await taskManager.connect(other).oracleFulfill(1, true, "");
 
   await expect(taskManager.connect(other).oracleFulfill(1, true, ""))
-    .to.be.revertedWith("Task not active");
+    .to.be.revertedWith("Task not awaiting a verdict");
 });
 
 
@@ -288,6 +288,7 @@ it("oracle reject reverts to Unassigned and refunds creator", async () => {
   await token.connect(creator).approve(await taskManager.getAddress(), 70);
   await orgStub.callSetOracle(await taskManager.getAddress(), other.address);
   await orgStub.callAssign(await taskManager.getAddress(), 1, executor.address, 70);
+  await taskManager.connect(executor).submitProof(1, "uri");
 
   const beforeCreator = await token.balanceOf(creator.address);
   await expect(taskManager.connect(other).oracleFulfill(1, false, "bad"))
@@ -306,6 +307,7 @@ it("reason longer than MAX_REASON_LENGTH is truncated to empty string in event",
   await token.connect(creator).approve(await taskManager.getAddress(), 50);
   await orgStub.callSetOracle(await taskManager.getAddress(), other.address);
   await orgStub.callAssign(await taskManager.getAddress(), 1, executor.address, 50);
+  await taskManager.connect(executor).submitProof(1, "uri");
 
   const longReason = "r".repeat(129);
   await expect(taskManager.connect(other).oracleFulfill(1, false, longReason))
