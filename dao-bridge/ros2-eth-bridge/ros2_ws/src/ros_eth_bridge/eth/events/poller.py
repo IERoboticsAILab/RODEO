@@ -38,15 +38,34 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# web3 v5/v6 compat shim
+# RPC helpers
 # ---------------------------------------------------------------------------
 
-def _get_logs(event_obj, from_block: int, to_block: int) -> list:
-    """Call ``get_logs`` with whichever kwarg style the installed web3 uses."""
-    try:
-        return event_obj.get_logs(from_block=from_block, to_block=to_block)
-    except TypeError:
-        return event_obj.get_logs(fromBlock=from_block, toBlock=to_block)
+def _get_logs(w3, address: str, from_block: int, to_block: int) -> list:
+    """All logs of one contract over a block range: ONE eth_getLogs call, whatever
+    the event (the poller used to make one call per event type: 7 per chunk)."""
+    return w3.eth.get_logs({"address": address, "fromBlock": from_block, "toBlock": to_block})
+
+
+def _is_pruned(exc: Exception) -> bool:
+    """The RPC no longer has these blocks (a pruned node: e.g. publicnode's
+    {'code': 4444, 'message': 'pruned history unavailable'}). Retrying won't help."""
+    text = str(exc).lower()
+    return "pruned" in text or "history unavailable" in text or "missing trie node" in text
+
+
+def _event_topic(contract, event_name: str):
+    """topic0 (keccak of the signature) of an event, from the contract's ABI."""
+    from eth_utils import event_abi_to_log_topic
+    for item in contract.abi:
+        if item.get("type") == "event" and item.get("name") == event_name:
+            return bytes(event_abi_to_log_topic(item))
+    return None
+
+
+def _topic0(log) -> bytes:
+    t = log["topics"][0]
+    return bytes(t) if not isinstance(t, str) else bytes.fromhex(t[2:] if t.startswith("0x") else t)
 
 
 # ---------------------------------------------------------------------------
@@ -175,7 +194,8 @@ class EthPoller:
         # Chain-reset detection: if the stored cursor is ahead of the current
         # chain tip, a local chain (ganache / hardhat) was restarted.  Reset
         # the checkpoint to 0 so all events from the new deployment are seen.
-        if start > latest:
+        # (+1: after a clean pass the cursor is the block AFTER the tip.)
+        if start > latest + 1:
             logger.warning(
                 "EthPoller: checkpoint block %d > chain tip %d — "
                 "chain restart detected, resetting cursor to 0",
@@ -184,44 +204,77 @@ class EthPoller:
             self.ckpt.reset()
             start = 0
 
+        # Walk to the tip chunk by chunk and save the position after EVERY chunk
+        # that was read in full, whether or not it held an event. (It used to move
+        # only when an event arrived: after a quiet day each pass re-read the whole
+        # day, ~1000 RPC calls, so a new assignment was seen minutes late.)
         cursor = start
         while cursor <= latest and not self._stop_event.is_set():
-            upper = min(cursor + self.block_chunk, latest)
-            self._process_range(cursor, upper)
-            cursor = upper + 1
+            upper = min(cursor + self.block_chunk - 1, latest)
+            outcome = self._process_range(cursor, upper)
+            if outcome == "retry":
+                return          # transient RPC error: this chunk again next pass, nothing skipped
+            if outcome == "pruned":
+                logger.error(
+                    "EthPoller: blocks %d-%d are no longer available from this RPC "
+                    "(pruned history) - skipping them; any DAO event in them is lost "
+                    "(an archive RPC would have them)", cursor, upper)
+            self.ckpt.advance_to(upper + 1)
             self.ckpt.save()
+            cursor = upper + 1
 
-    def _process_range(self, from_block: int, to_block: int) -> None:
-        last_block, last_index = self.ckpt.last_cursor()
-
-        for contract_attr, event_name, decode_fn in _EVENT_TABLE:
-            contract = getattr(self.reg, contract_attr, None)
-            if contract is None:
-                continue
-            try:
-                event_obj = getattr(contract.events, event_name)()
-            except AttributeError:
-                logger.debug("contract %s has no event %s", contract_attr, event_name)
-                continue
-
-            try:
-                logs = _get_logs(event_obj, from_block, to_block)
-            except Exception as exc:
-                logger.warning("get_logs %s.%s [%d-%d] failed: %s",
-                               contract_attr, event_name, from_block, to_block, exc)
-                continue
-
-            logs = sorted(logs, key=lambda e: (int(e["blockNumber"]), int(e["logIndex"])))
-            for log in logs:
-                blk = int(log["blockNumber"])
-                idx = int(log["logIndex"])
-                # skip already-processed entries
-                if blk < last_block or (blk == last_block and idx <= last_index):
+    def _event_index(self) -> dict:
+        """{contract address: (contract, {topic0: (event_name, decode_fn)})}, built once."""
+        if getattr(self, "_index", None) is None:
+            index = {}
+            for contract_attr, event_name, decode_fn in _EVENT_TABLE:
+                contract = getattr(self.reg, contract_attr, None)
+                if contract is None:
                     continue
-                try:
-                    event_obj_decoded = decode_fn(log["args"], blk, self.reg)
-                    self.on_event(event_obj_decoded)
-                except Exception as exc:
-                    logger.error("decode %s.%s failed: %s", contract_attr, event_name, exc)
-                finally:
-                    self.ckpt.update_cursor(blk, idx)
+                topic = _event_topic(contract, event_name)
+                if topic is None:
+                    logger.debug("contract %s has no event %s", contract_attr, event_name)
+                    continue
+                entry = index.setdefault(contract.address, (contract, {}))
+                entry[1][topic] = (event_name, decode_fn)
+            self._index = index
+        return self._index
+
+    def _process_range(self, from_block: int, to_block: int) -> str:
+        """Read one chunk and deliver its events. Returns "ok", "retry" (an RPC
+        error: nothing was delivered, read it again) or "pruned" (the RPC can never
+        return these blocks)."""
+        found = []
+        for address, (contract, topics) in self._event_index().items():
+            try:
+                logs = _get_logs(self.w3, address, from_block, to_block)
+            except Exception as exc:
+                if _is_pruned(exc):
+                    return "pruned"
+                logger.warning("get_logs %s [%d-%d] failed: %s (retried next pass)",
+                               address, from_block, to_block, exc)
+                return "retry"
+            for log in logs:
+                if not log.get("topics"):
+                    continue
+                hit = topics.get(_topic0(log))
+                if hit is not None:
+                    found.append((int(log["blockNumber"]), int(log["logIndex"]), contract, hit, log))
+
+        # Deliver in chain order across ALL event types. (Events used to be read and
+        # delivered one type after another, with the "last delivered" cursor moved
+        # as they went: an earlier event of a later type in the same chunk, e.g. a
+        # TaskRejected below a TaskAssigned, was then dropped as already seen.)
+        found.sort(key=lambda f: (f[0], f[1]))
+        last_block, last_index = self.ckpt.last_cursor()
+        for blk, idx, contract, (event_name, decode_fn), log in found:
+            if blk < last_block or (blk == last_block and idx <= last_index):
+                continue                      # delivered before (a chunk read again)
+            try:
+                args = getattr(contract.events, event_name)().process_log(log)["args"]
+                self.on_event(decode_fn(args, blk, self.reg))
+            except Exception as exc:
+                logger.error("decode %s at block %d failed: %s", event_name, blk, exc)
+            finally:
+                self.ckpt.update_cursor(blk, idx)
+        return "ok"

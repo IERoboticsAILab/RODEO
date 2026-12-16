@@ -28,7 +28,10 @@ does not.
 Tasks run one at a time, in arrival order. Following the project's assumption
 that an online robot can finish its tasks, a task that fails or has invalid
 parameters is logged and left for a person: the contract has no way for the
-robot to hand it back.
+robot to hand it back. If its creator re-activates it (after it was unassigned,
+expired or rejected), it comes back with the same id and runs again: only an
+assignment for a task the agent still holds (queued, running, awaiting the oracle)
+is treated as a duplicate.
 """
 from __future__ import annotations
 
@@ -114,7 +117,11 @@ class RodeoAgent(Node):
 
         self.service_ids: dict = {}        # (category, task_type) -> on-chain service id
         self.work: "queue.Queue" = queue.Queue()
-        self.seen: set = set()             # task ids queued or done (dedupe)
+        # task ids this agent holds right now: queued, running, or awaiting the oracle.
+        # An assignment for one of these is a duplicate; any other assignment is new,
+        # including one for a task that failed, was rejected or unassigned here before
+        # and was then re-activated by its creator (same id, new assignment).
+        self.held: set = set()
         self.awaiting: dict = {}           # task id -> own service ids taken offline for it
         self.charging_task = None          # id of our pending charging task
 
@@ -238,30 +245,55 @@ class RodeoAgent(Node):
         for tid in awaiting:
             self.log.info(f"task {tid}: proof already submitted, waiting for the oracle")
             with self.lock:
-                self.seen.add(tid)
+                self.held.add(tid)
                 self.awaiting.setdefault(tid, set())
         for tid in to_run:
             self.log.info(f"task {tid}: assigned while the agent was down - queued")
             self._enqueue(tid)
 
     # ================================================================== events
-    def _enqueue(self, task_id: int) -> None:
+    def _enqueue(self, task_id: int) -> bool:
         with self.lock:
-            if task_id in self.seen:
-                return
-            self.seen.add(task_id)
+            if task_id in self.held:
+                return False
+            self.held.add(task_id)
         self.work.put(("task", task_id))
+        return True
+
+    def _release(self, task_id: int) -> None:
+        """The agent is done with this assignment (finished, failed, skipped or settled)."""
+        with self.lock:
+            if task_id not in self.awaiting:
+                self.held.discard(task_id)
 
     def _on_assigned(self, msg: TaskAssignment) -> None:
         if msg.executor.lower() != self.cfg.wallet.lower():
             return                                   # the bridge filters too; belt and braces
-        self.log.info(f"task {msg.task_id} assigned (reward {int(msg.reward_wei) / 1e18:g} IEC)")
-        self._enqueue(int(msg.task_id))
+        tid = int(msg.task_id)
+        if self._enqueue(tid):
+            self.log.info(f"task {tid} assigned (reward {int(msg.reward_wei) / 1e18:g} IEC)")
+        else:
+            self.log.info(f"task {tid} assigned again while this agent still holds it - ignored")
 
     def _on_unassigned(self, msg: TaskId) -> None:
         tid = int(msg.task_id)
         with self.lock:
             running = self.running
+            waiting = tid in self.awaiting
+        if waiting:
+            # unassigned while its proof waited for the oracle: a person pressed Unassign,
+            # or the oracle rejected it (a rejection unassigns first, and its TaskRejected
+            # follows in the same transaction). Give the verdict a moment to arrive, then
+            # stop waiting either way, so the services come back.
+            def settle():
+                with self.lock:
+                    still = tid in self.awaiting
+                if still:
+                    self.work.put(("verdict", (tid, False, "unassigned on chain")))
+            t = threading.Timer(5.0, settle)
+            t.daemon = True
+            t.start()
+            return
         if running is None or running[0] != tid:
             return
         self.log.warning(f"task {tid}: unassigned on chain while running (time limit passed, "
@@ -309,15 +341,22 @@ class RodeoAgent(Node):
                         and time.monotonic() > self._charge_cooldown_until):
                     self.work.put(("charge", f"battery at {self.battery_pct * 100:.0f} %"))
                 continue
-            try:
-                if kind == "task":
+            self._handle(kind, arg)
+
+    def _handle(self, kind: str, arg) -> None:
+        """One work item: a task to run, a charging request, or a verdict."""
+        try:
+            if kind == "task":
+                try:
                     self.execute(arg)
-                elif kind == "charge":
-                    self.request_charging(arg)
-                else:
-                    self.finish(*arg)
-            except Exception as e:  # noqa: BLE001 - keep serving later tasks
-                self.log.error(f"{kind} {arg}: {e}")
+                finally:
+                    self._release(arg)          # unless it now awaits the oracle
+            elif kind == "charge":
+                self.request_charging(arg)
+            else:
+                self.finish(*arg)
+        except Exception as e:  # noqa: BLE001 - keep serving later tasks
+            self.log.error(f"{kind} {arg}: {e}")
 
     def _pause(self, ids, why: str) -> set:
         """Take services offline (deactivate); returns those that were taken offline."""
@@ -415,7 +454,10 @@ class RodeoAgent(Node):
 
     def finish(self, task_id: int, ok: bool, reason: str) -> None:
         with self.lock:
+            if task_id not in self.awaiting:
+                return                        # settled already (verdict and unassignment both came)
             siblings = self.awaiting.pop(task_id, set())
+            self.held.discard(task_id)
             charging = task_id == self.charging_task
             if charging:
                 self.charging_task = None
@@ -430,8 +472,12 @@ class RodeoAgent(Node):
         if ok:
             self.log.info(f"task {task_id}: VERIFIED - reward paid")
         else:
-            self.log.warning(f"task {task_id}: REJECTED by the oracle ({reason or 'no reason given'}); "
-                             "the contract refunded the creator and deactivated the task")
+            if reason == "unassigned on chain":
+                self.log.warning(f"task {task_id}: unassigned on chain before the oracle answered; "
+                                 "the contract refunded the creator and deactivated the task")
+            else:
+                self.log.warning(f"task {task_id}: REJECTED by the oracle ({reason or 'no reason given'}); "
+                                 "the contract refunded the creator and deactivated the task")
         self._resume(siblings, f"task {task_id} settled")
 
     # ================================================================== charging
