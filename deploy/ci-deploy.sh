@@ -116,7 +116,12 @@ def running_tag(name):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 def logs(name):
-    r = subprocess.run(["docker", "logs", "--since", since, name], capture_output=True, text=True)
+    # since this container started, not since the deploy: when the stack file is unchanged
+    # (e.g. the same commit deployed again), compose leaves the containers running and
+    # they print nothing new, though they are healthy
+    r = subprocess.run(["docker", "inspect", "-f", "{{.State.StartedAt}}", name], capture_output=True, text=True)
+    started = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else since
+    r = subprocess.run(["docker", "logs", "--since", started, name], capture_output=True, text=True)
     return r.stdout + r.stderr
 
 def problems():
