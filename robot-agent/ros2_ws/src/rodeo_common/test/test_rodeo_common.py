@@ -172,3 +172,18 @@ def test_tiago_tour_example_is_valid_and_publishes_stops():
     assert set(pd["places"]) == set(panther.places)               # place params: unchanged
     svc.settings = {k: v for k, v in svc.settings.items() if k != "publish_places"}
     assert "places" not in build_service_description(cfg, svc)    # a fixed service without the opt-in: no places
+
+
+def test_choice_params_config_errors():
+    base = {"robot": "r", "wallet": "0x" + "1" * 40, "services": [{"name": "S", "category": "C", "task_type": "T",
+            "price_iec": 1, "params": {}}]}
+    import copy
+    def cfg_with(p):
+        d = copy.deepcopy(base); d["services"][0]["params"] = {"x": p}; return d
+    parse_robot_config(cfg_with({"type": "choices", "options": [{"a": "A"}, "b"], "default": ["a", "b"]}))
+    for bad in ({"type": "choice"},                                         # no options
+                {"type": "choice", "options": [{"a": "A"}], "default": "z"},  # default not an option
+                {"type": "choices", "options": [{"a": "A"}, {"a": "B"}]},     # duplicate id
+                {"type": "text", "options": [{"a": "A"}]}):                   # options on text
+        with pytest.raises(ConfigError):
+            parse_robot_config(cfg_with(bad))

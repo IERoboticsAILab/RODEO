@@ -38,10 +38,11 @@ export type Contracts = {
 
 // GET /catalog: one entry per kind of active service (see backend/catalog.py)
 export type ParamSpec = {
-  type: "place" | "text" | "number"
+  type: "place" | "text" | "number" | "choice" | "choices"
   label: string
   optional: boolean
   default?: string | number
+  options?: [string, string][]   // choice / choices: [id, label] in display order; choices are sent as "a,b"
 }
 
 export type CatalogEntry = {

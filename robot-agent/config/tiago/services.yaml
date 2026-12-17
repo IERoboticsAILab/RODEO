@@ -10,10 +10,27 @@ services:
     price_iec: 50
     summary: TIAGo guides visitors through the CyPhy Life lab, introduces each project and hands over to its demo
     params:
-      level: {type: text, label: Length (short or standard), default: short, optional: true}
+      demos:
+        type: choices
+        label: Projects to show
+        options:                 # tour modules (the tour repo's tour/modules/*.yaml), in tour order
+          - intro: The rooms of the lab
+          - diagram: The CyPhy Life diagram
+          - alfred: Alfred
+          - game: GAME
+          - puppet: PUPPET
+          - once: Fundacion ONCE
+          - robopreneur: ROBOPRENEUR (iTrash and RODEO)
+          - education: Education
+        default: diagram,alfred,game,puppet,once,robopreneur,education
+      level:
+        type: choice
+        label: Length
+        options: [{short: Short}, {standard: Standard}]
+        default: short
     settings:
-      # the tour TIAGo gives for a task (route grammar of the tour repo's route.py)
-      route: "diagram-alfred-game-puppet-once-robopreneur-education-closing@tv"
+      # the tour for a task: the chosen projects in the order above, then the closing at end_at
+      end_at: tv
       start_wait_s: 900      # how long TIAGo waits for a person to start the tour ("Hey Tiago, start the tour" or the dashboard)
       max_duration_s: 3600
       publish_places: true   # put the stops on chain, so the oracle can check TIAGo's position at each stop

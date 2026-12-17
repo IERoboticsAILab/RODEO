@@ -110,7 +110,7 @@ class FakeExecutor(Node):
             log.info(f"task {g.task_id}: {g.category}/{g.task_type} {params}")
             with ProofWriter(g.proof_dir, g) as proof:
                 if g.task_type == "GuidedTour":
-                    self._tour(gh, proof)
+                    self._tour(gh, proof, params)
                 elif "pickup" in params and "dropoff" in params:
                     self._delivery(gh, proof, params)
                 else:
@@ -182,13 +182,19 @@ class FakeExecutor(Node):
         self._hold(proof, drop, 0.0)
         proof.event(TaskEvent.DEPART, place=p["dropoff"])
 
-    def _tour(self, gh, proof):
-        """A guided tour (Education/GuidedTour): started by a person, then at each of the robot's
-        first four places ARRIVE, SAY, DEPART, then NOTE tour_complete (oracle/validators/tour.py)."""
+    def _tour(self, gh, proof, params):
+        """A guided tour (Education/GuidedTour): started by a person, then ARRIVE, SAY, DEPART at the
+        first stop of each chosen project (param "demos"; without it the first four places) and the
+        closing, then NOTE tour_complete (oracle/validators/tour.py)."""
         self._stage(gh, "waiting_start", "waiting for a person to start the tour")
         time.sleep(1.0)
         proof.event(TaskEvent.CONFIRM, actor="fake operator")
-        stops = list(self.places)[:4]
+        demos = [d for d in str(params.get("demos") or "").split(",") if d]
+        if demos:
+            stops = [next(p for p in self.places if p.startswith(d + "_")) for d in demos]
+            stops += [p for p in self.places if p.startswith("closing_")][:1]
+        else:
+            stops = list(self.places)[:4]
         line = ("Welcome to this stop of the fake tour, where a robot explains a research project "
                 "to the visitors standing in front of it. ") * 2
         for pid in stops:

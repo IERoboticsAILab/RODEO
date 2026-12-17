@@ -58,6 +58,46 @@ function ParamField({ name, spec, entry, value, onChange }: {
       </div>
     );
   }
+  if (spec.type === "choice") {
+    return (
+      <div className="space-y-1">
+        <label className="label">{label}</label>
+        <select className="input focus-ring" value={value} onChange={e => onChange(e.target.value)}
+                required={!spec.optional}>
+          {spec.optional || !value ? <option value="">-</option> : null}
+          {(spec.options ?? []).map(([id, l]) => <option key={id} value={id}>{l}</option>)}
+        </select>
+      </div>
+    );
+  }
+  if (spec.type === "choices") {
+    // checkboxes; the value is the ticked ids, comma separated, in the options' order
+    const ticked = new Set(value.split(",").filter(Boolean));
+    const opts = spec.options ?? [];
+    const toggle = (id: string) => {
+      const next = new Set(ticked);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      onChange(opts.map(([o]) => o).filter(o => next.has(o)).join(","));
+    };
+    return (
+      <fieldset className="space-y-1">
+        <legend className="label">{label}</legend>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {opts.map(([id, l]) => (
+            <label key={id} className="inline-flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" checked={ticked.has(id)} onChange={() => toggle(id)} />
+              {l}
+            </label>
+          ))}
+        </div>
+        <div className="text-xs">
+          <button type="button" className="underline opacity-70" onClick={() => onChange(opts.map(([o]) => o).join(","))}>all</button>
+          {" · "}
+          <button type="button" className="underline opacity-70" onClick={() => onChange("")}>none</button>
+        </div>
+      </fieldset>
+    );
+  }
   return (
     <div className="space-y-1">
       <label className="label">{label}</label>
@@ -118,6 +158,10 @@ export function CreateTaskForm({ catalog, onCreate }: TaskFormProps) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!entry || reward === "") return;
+    const missing = Object.entries(entry.params)
+      .filter(([name, spec]) => spec.type === "choices" && !spec.optional && !(values[name] ?? ""))
+      .map(([name, spec]) => spec.label || name);
+    if (missing.length) { setError(`Choose at least one: ${missing.join(", ")}`); return; }
     const params: Record<string, string | number> = {};
     for (const [name, spec] of Object.entries(entry.params)) {
       const v = values[name] ?? "";
