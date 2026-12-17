@@ -211,6 +211,7 @@ def test_expiry_sweeper_expires_overdue_task():
 TCFG = load_robot_config(os.path.join(HERE, "..", "..", "robot-agent", "config", "tiago", "services.yaml"))
 TDESC = encode_service_description(TCFG, TCFG.services[0])
 TSTOPS = ["diagram_big_screen", "alfred_desk", "game_table", "closing_tv"]
+TPARAMS = {"demos": "diagram,alfred,game", "level": "short"}       # what the task chose
 LINE = "This is a sentence of the tour that TIAGo says at this stop for the visitors " * 2   # 30 words
 
 
@@ -220,11 +221,12 @@ def tour_task(**kw):
     return NS(**d)
 
 
-def tour_proof(stops=TSTOPS, start=True, complete=True, say_every=True, poses=None, dt_stop=30):
+def tour_proof(stops=TSTOPS, start=True, complete=True, say_every=True, poses=None, dt_stop=30, params=None, says=2):
     """A tour: CONFIRM start, then per stop ARRIVE, SAY x2, DEPART; NOTE tour_complete."""
     p = RodeoProof()
     p.manifests.append(NS(format_version=1, task_id=9, executor=TCFG.wallet, robot="tiago",
-                          category="Education", task_type="GuidedTour", params_json=json.dumps({"level": "short"})))
+                          category="Education", task_type="GuidedTour",
+                          params_json=json.dumps(params or TPARAMS)))
     t = T0
     def add(type_, place="", text="", actor=""):
         p.events.append(Event(t, type_, place, text, actor)); p.log_times.append(t)
@@ -236,8 +238,8 @@ def tour_proof(stops=TSTOPS, start=True, complete=True, say_every=True, poses=No
             p.poses.append((t, *poses[s])); p.log_times.append(t)
         add("arrive", s)
         if say_every or i == 0:
-            for _ in range(2):
-                t += dt_stop / 3
+            for _ in range(says):
+                t += dt_stop / (says + 1)
                 add("say", s, LINE)
         t += 1
         add("depart", s)
@@ -248,7 +250,8 @@ def tour_proof(stops=TSTOPS, start=True, complete=True, say_every=True, poses=No
 
 
 def trun(p, t=None, **env):
-    t = t or tour_task()
+    from rodeo_common.description import encode_task_description
+    t = t or tour_task(description=encode_task_description(p.params, title="Lab tour"))
     old = {k: os.environ.get(k) for k in env}
     os.environ.update({k: str(v) for k, v in env.items()})
     try:
@@ -280,7 +283,6 @@ def test_good_stationary_tour_passes():
     (dict(start=False), "not started by a person"),
     (dict(complete=False), "did not complete"),
     (dict(say_every=False), "did not speak at every stop"),
-    (dict(stops=["alfred_desk", "closing_tv"]), "too few tour stops"),
     (dict(stops=["alfred_desk", "kitchen", "game_table", "closing_tv"]), "not one of the tour's stops"),
     (dict(dt_stop=3), "too short"),
 ])
@@ -304,3 +306,29 @@ def test_tour_positions_checked_when_measured():
 def test_tour_require_positions():
     v = trun(tour_proof(), TOUR_REQUIRE_POSITIONS=1)
     assert not v.ok and "no coordinates" in v.reason
+
+
+def test_chosen_projects_one_project_is_enough():
+    p = tour_proof(stops=["alfred_desk", "closing_tv"], params={"demos": "alfred", "level": "short"},
+                   says=4, dt_stop=60)       # a real one-project tour: ~230 words, a few minutes
+    v = trun(p)
+    assert v.ok, v.lines
+    assert any("every chosen project visited (alfred)" in l for l in v.lines)
+
+
+@pytest.mark.parametrize("demos, stops, reason", [
+    ("alfred,once", ["alfred_desk", "closing_tv"], "a chosen project was not shown"),
+    ("alfred", ["alfred_desk", "game_table", "closing_tv"], "did not ask for"),
+])
+def test_chosen_projects_must_match(demos, stops, reason):
+    v = trun(tour_proof(stops=stops, params={"demos": demos, "level": "short"}))
+    assert not v.ok and reason in v.reason, (v.reason, v.lines)
+
+
+def test_tour_service_offers_choices():
+    from rodeo_common.service_description import parse_service_description, resolve_task_params
+    sch = parse_service_description(TDESC)
+    assert sch.params["demos"]["type"] == "choices" and sch.params["demos"]["options"][0][0] == "intro"
+    assert resolve_task_params(sch, {"demos": "game,once"})[1] == []
+    assert resolve_task_params(sch, {"demos": "game,kitchen"})[1]
+    assert resolve_task_params(sch, {"level": "long"})[1]

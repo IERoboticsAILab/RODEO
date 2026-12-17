@@ -14,6 +14,10 @@ services.yaml - what one robot offers to RODEO.
           dropoff: {type: place, label: Deliver to}
           declared_weight_kg: {type: number, label: Package weight (kg), optional: true}
           sender:  {type: text, label: From, default: RODEO}   # default: used when the task omits it
+          # choice: one of the options (a dropdown); choices: any of them (checkboxes), sent as
+          # "a,b" in the options' order. options keep their order: a list of {id: label}.
+          # level: {type: choice, label: Length, options: [{short: Short}, {standard: Standard}], default: short}
+          # stops: {type: choices, label: Stops, options: [{a: A}, {b: B}], default: "a,b"}
         settings: {wait_s: 60}           # free-form, for the executor
     places:                              # shared by all services of this robot
       samuel_desk: {label: "Samuel's desk", waypoint: P, xy: [1.2, 3.4]}
@@ -31,8 +35,32 @@ from dataclasses import dataclass, field
 
 import yaml
 
-PARAM_TYPES = ("place", "text", "number")
+PARAM_TYPES = ("place", "text", "number", "choice", "choices")
 _IDENT = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _options(ps: dict, where: str) -> list:
+    """choice/choices: 'options' as a list of {id: label} (or plain ids) -> [(id, label)]."""
+    raw = ps.get("options")
+    if ps.get("type") not in ("choice", "choices"):
+        if raw is not None:
+            raise ConfigError(f"{where}: 'options' is only for choice/choices parameters")
+        return []
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError(f"{where}: a {ps['type']} parameter needs 'options', a list of {{id: label}}")
+    out = []
+    for o in raw:
+        if isinstance(o, str):
+            o = {o: o}
+        if not (isinstance(o, dict) and len(o) == 1):
+            raise ConfigError(f"{where}: each option is one {{id: label}}, got {o!r}")
+        (oid, label), = o.items()
+        if not isinstance(oid, str) or not _IDENT.match(oid):
+            raise ConfigError(f"{where}: option ids use lowercase letters, digits and _ ({oid!r})")
+        if oid in [x[0] for x in out]:
+            raise ConfigError(f"{where}: option {oid!r} is listed twice")
+        out.append((oid, str(label)))
+    return out
 _ADDR = re.compile(r"^(0x)?[0-9a-fA-F]{40}$")
 
 
@@ -47,6 +75,7 @@ class ParamSpec:
     label: str
     optional: bool = False
     default: object = None          # used when a task does not give this parameter
+    options: list = field(default_factory=list)   # choice/choices: [(id, label)], in display order
 
 
 @dataclass
@@ -152,16 +181,24 @@ def parse_robot_config(d: dict) -> RobotConfig:
             if not isinstance(ps, dict) or ps.get("type") not in PARAM_TYPES:
                 raise ConfigError(f"{pwhere}: 'type' must be one of {', '.join(PARAM_TYPES)}")
             default = ps.get("default")
+            options = _options(ps, pwhere)
+            if ps["type"] == "choices" and isinstance(default, list):
+                default = ",".join(str(x) for x in default)
             if default is not None:
-                ok = ((ps["type"] in ("place", "text") and isinstance(default, str)) or
+                ok = ((ps["type"] in ("place", "text", "choice", "choices") and isinstance(default, str)) or
                       (ps["type"] == "number" and isinstance(default, (int, float))
                        and not isinstance(default, bool)))
                 if not ok:
                     raise ConfigError(f"{pwhere}: default {default!r} does not match type {ps['type']}")
+                ids = [o[0] for o in options]
+                picked = default.split(",") if ps["type"] == "choices" else [default] if ps["type"] == "choice" else []
+                bad = [x for x in picked if x not in ids]
+                if bad:
+                    raise ConfigError(f"{pwhere}: default {default!r} is not among the options ({', '.join(ids)})")
             params[pname] = ParamSpec(name=pname, type=ps["type"],
                                       label=str(ps.get("label") or pname),
                                       optional=bool(ps.get("optional", False)),
-                                      default=default)
+                                      default=default, options=options)
         spec = ServiceSpec(name=name, category=category, task_type=task_type, price_iec=price,
                            summary=str(s.get("summary") or ""), params=params,
                            settings=dict(s.get("settings") or {}))

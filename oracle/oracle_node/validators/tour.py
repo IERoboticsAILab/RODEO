@@ -5,8 +5,11 @@ Checks, against the stops (places) in the service's on-chain description:
 
     started   a person started the tour at the robot: a CONFIRM event (with an actor)
               before the first stop. A tour task never starts unattended.
-    stops     ARRIVE events at at least TOUR_MIN_STOPS (default 3) different stops of this
-              service, each a known place
+    stops     ARRIVE events only at known places of this service. If the task chose projects
+              (parameter "demos", e.g. "alfred,once"): at least one stop of every chosen project
+              (place ids start with "<project>_") and no stop of a project not chosen (the closing
+              and the welcome are always part of a tour). Without that parameter: at least
+              TOUR_MIN_STOPS (default 3) different stops.
     spoken    at every stop TIAGo spoke: at least one SAY event between its ARRIVE and the
               next stop's; at least TOUR_MIN_WORDS (default 150) words in all
     complete  the tour ended: a NOTE event "tour_complete" after the last stop
@@ -28,6 +31,9 @@ from rodeo_common.service_description import parse_service_description
 
 from ..proofs import distance, nearest_pose
 from . import Verdict, register
+
+
+ALWAYS = {"closing", "welcome"}      # parts of every tour, not projects to choose
 
 
 def _f(name, default):
@@ -64,8 +70,20 @@ def validate(ctx) -> Verdict:
     for e in arrivals:
         if e.place in places and e.place not in visited:
             visited.append(e.place)
-    if not v.check(len(visited) >= min_stops, f"{len(visited)} different stops visited (min {min_stops})",
-                   "too few tour stops"):
+    demos = [d for d in str(proof.params.get("demos") or "").split(",") if d]
+    if demos:
+        def project(place):
+            return place.split("_", 1)[0]
+        missed = [d for d in demos if not any(project(p) == d for p in visited)]
+        extra = sorted({project(p) for p in visited} - set(demos) - ALWAYS)
+        v.check(not missed, f"every chosen project visited ({', '.join(demos)})"
+                + (f"; missed: {', '.join(missed)}" if missed else ""), "a chosen project was not shown")
+        v.check(not extra, "no project that was not chosen" + (f" (also: {', '.join(extra)})" if extra else ""),
+                "TIAGo showed a project the task did not ask for")
+        if not v.check(bool(visited), f"{len(visited)} different stops visited", "no tour stops"):
+            return v
+    elif not v.check(len(visited) >= min_stops, f"{len(visited)} different stops visited (min {min_stops})",
+                     "too few tour stops"):
         return v
 
     # ------------------------------------------------------------ spoken at each stop

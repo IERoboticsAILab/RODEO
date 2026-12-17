@@ -33,7 +33,7 @@ case "$ROBOT" in
   panther) TASK_JSON='{"title":"e2e delivery","category":"Logistics","taskType":"ItemTransport","rewardIec":100,
     "params":{"pickup":"package_pickup","dropoff":"package_dropoff","sender":"e2e","recipient":"e2e"}}'
            ORACLE_EXTRA=() ;;
-  tiago)   TASK_JSON='{"title":"e2e tour","category":"Education","taskType":"GuidedTour","rewardIec":50,"params":{}}'
+  tiago)   TASK_JSON='{"title":"e2e tour","category":"Education","taskType":"GuidedTour","rewardIec":50,"params":{"demos":"alfred,once","level":"short"}}'
            ORACLE_EXTRA=(-e TOUR_MIN_DURATION_S=5) ;;   # the fake tour lasts ~20 s
   *) echo "E2E_ROBOT must be panther or tiago"; exit 2 ;;
 esac
