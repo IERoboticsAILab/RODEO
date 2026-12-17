@@ -14,6 +14,9 @@
 #   quick-start/e2e.sh                 # builds the images, runs the test
 #   E2E_TAG=ci quick-start/e2e.sh      # use already built rodeo-{org-web,oracle,bridge,agent}:ci
 #   E2E_KEEP=1 quick-start/e2e.sh      # leave the containers running afterwards (to look around)
+#   E2E_ROBOT=tiago quick-start/e2e.sh # TIAGo's guided tour (Education/GuidedTour) instead of a delivery
+#   E2E_EXECUTOR=external ...          # don't start the fake executor: test your robot's real executor
+#                                      # (ROS domain 87, namespace $E2E_ROBOT, proofs in the agent's proof folder)
 #
 # Only Ganache's public development keys are used (blockchain-network/smart-contracts/.env).
 set -euo pipefail
@@ -25,6 +28,17 @@ TAG=${E2E_TAG:-e2e}
 RPC_PORT=${E2E_RPC_PORT:-18545}
 WEB_PORT=${E2E_WEB_PORT:-18080}
 TIMEOUT_S=${E2E_TIMEOUT_S:-600}
+ROBOT=${E2E_ROBOT:-panther}
+case "$ROBOT" in
+  panther) TASK_JSON='{"title":"e2e delivery","category":"Logistics","taskType":"ItemTransport","rewardIec":100,
+    "params":{"pickup":"package_pickup","dropoff":"package_dropoff","sender":"e2e","recipient":"e2e"}}'
+           ORACLE_EXTRA=() ;;
+  tiago)   TASK_JSON='{"title":"e2e tour","category":"Education","taskType":"GuidedTour","rewardIec":50,"params":{}}'
+           ORACLE_EXTRA=(-e TOUR_MIN_DURATION_S=5) ;;   # the fake tour lasts ~20 s
+  *) echo "E2E_ROBOT must be panther or tiago"; exit 2 ;;
+esac
+# the robot uses Ganache's development robot account, whatever wallet its services.yaml names
+ROBOT_WALLET=0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65
 PIN=e2e-pin
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/rodeo-e2e.XXXXXX")
 CONTAINERS=($P-ganache $P-org-web $P-oracle $P-bridge $P-agent $P-executor)
@@ -112,7 +126,7 @@ for line in open(sys.argv[1]):
 PY
 
 ROS_ENV=(-e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp -e CYCLONEDDS_URI="$CYCLONE")
-ROBOT_ENV=(-e ROS_DOMAIN_ID=87 -e ROBOT_NAMESPACE=panther "${ROS_ENV[@]}")
+ROBOT_ENV=(-e ROS_DOMAIN_ID=87 -e ROBOT_NAMESPACE=$ROBOT -e RODEO_WALLET=$ROBOT_WALLET "${ROS_ENV[@]}")
 
 say "org-web on 127.0.0.1:$WEB_PORT"
 docker run -d --name $P-org-web --network $P -p "127.0.0.1:$WEB_PORT:80" \
@@ -130,20 +144,25 @@ docker run -d -t --name $P-oracle --network host \
   -e IECOIN_ADDRESS="$IEC" -e ORACLE_ADDRESS=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC \
   -e ORACLE_PRIVATE_KEY="$(dev_key PRIVATE_KEY_ORACLE)" -e ADDRESSES_JSON=/workspace/addresses.json \
   -e BASE_ABI=/workspace/abi -e TASK_MANAGER_NAME=TaskManager -e CLOCK_CHECK=duration \
-  -e EVENT_POLL_SEC=2 -e STATE_DIR=/workspace/state \
+  -e EVENT_POLL_SEC=2 -e STATE_DIR=/workspace/state "${ORACLE_EXTRA[@]}" \
   -v "$ROOT/dao-bridge/ros2-eth-bridge/ros2_ws/src/ros_eth_bridge/abi:/workspace/abi:ro" \
   -v "$TMP/proofs:/workspace/proofs:ro" -v "$TMP/proofs:/root/oracle/proofs:ro" -v "$TMP/state:/workspace/state" \
   "rodeo-oracle:$TAG" >/dev/null
 
-say "Robot: bridge, agent, fake executor (namespace panther, ROS domain 87)"
+say "Robot: bridge, agent, fake executor (namespace $ROBOT, ROS domain 87)"
 docker run -d --name $P-bridge --network host "${ROBOT_ENV[@]}" -e OWN_ASSIGNMENTS_ONLY=true \
   -e ROS_ETH_DAO_YAML=/config/dao.yaml -v "$TMP/dao.yaml:/config/dao.yaml:ro" \
   -v "$TMP/keys/wallet.json:/root/.ros_eth/wallet.json:ro" "rodeo-bridge:$TAG" >/dev/null
-docker run -d --name $P-executor --network host "${ROBOT_ENV[@]}" -e PROOF_MODE=rodeo \
-  -v "$ROOT/robot-agent/config/panther/services.yaml:/config/services.yaml:ro" -v "$TMP/proofs:/root/oracle/proofs" \
-  "rodeo-agent:$TAG" fake-executor >/dev/null
+if [ "${E2E_EXECUTOR:-fake}" = fake ]; then
+  docker run -d --name $P-executor --network host "${ROBOT_ENV[@]}" -e PROOF_MODE=rodeo \
+    -v "$ROOT/robot-agent/config/$ROBOT/services.yaml:/config/services.yaml:ro" -v "$TMP/proofs:/root/oracle/proofs" \
+    "rodeo-agent:$TAG" fake-executor >/dev/null
+else
+  echo "E2E_EXECUTOR=external: the robot's own executor must serve /$ROBOT/rodeo/execute_task on ROS domain 87"
+  echo "and write proofs into $TMP/proofs (the agent's /root/oracle/proofs)"
+fi
 docker run -d --name $P-agent --network host "${ROBOT_ENV[@]}" \
-  -v "$ROOT/robot-agent/config/panther/services.yaml:/config/services.yaml:ro" -v "$TMP/proofs:/root/oracle/proofs" \
+  -v "$ROOT/robot-agent/config/$ROBOT/services.yaml:/config/services.yaml:ro" -v "$TMP/proofs:/root/oracle/proofs" \
   "rodeo-agent:$TAG" agent >/dev/null
 
 wait_log() {  # container text seconds
@@ -159,13 +178,12 @@ wait_log $P-oracle "Watching oracle requests" 120
 wait_log $P-agent "ready - waiting for assignments" 180
 for i in $(seq 30); do curl -sf "http://127.0.0.1:$WEB_PORT/api/organization/balance" >/dev/null && break; sleep 2; done
 
-say "Posting a Delivery task through org-web"
+say "Posting a task for $ROBOT through org-web"
 curl -sf -X POST "http://127.0.0.1:$WEB_PORT/api/tasks/register" -H 'Content-Type: application/json' \
-  -H "X-Admin-Pin: $PIN" -d '{"title":"e2e delivery","category":"Logistics","taskType":"ItemTransport",
-  "rewardIec":100,"params":{"pickup":"package_pickup","dropoff":"package_dropoff","sender":"e2e","recipient":"e2e"}}'
+  -H "X-Admin-Pin: $PIN" -d "$TASK_JSON"
 echo
 
 say "Waiting for the oracle's verdict and the payment (up to $TIMEOUT_S s)"
 wait_log $P-agent "VERIFIED - reward paid" "$TIMEOUT_S"
 docker logs $P-agent 2>&1 | grep -E "assigned|done in|submit proof|VERIFIED" | tail -6
-say "PASS: task posted, delivered by the fake executor, approved by the oracle, reward paid"
+say "PASS ($ROBOT): task posted, done by the fake executor, approved by the oracle, reward paid"

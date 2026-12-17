@@ -1,0 +1,43 @@
+# What TIAGo offers to RODEO. Read by TIAGo's agent (registration) and executor (route, places).
+# See rodeo_common/services_config.py. TIAGo's executor lives in IERoboticsAILab/robopreneur, branch tiago-tour.
+robot: tiago
+wallet: "0x3A1958e4B7dDFc0E0575aB96e9F07d350607964A"   # TIAGo's OP Sepolia wallet (keystore on medusa)
+
+services:
+  - name: Lab tour
+    category: Education
+    task_type: GuidedTour
+    price_iec: 50
+    summary: TIAGo guides visitors through the CyPhy Life lab, introduces each project and hands over to its demo
+    params:
+      level: {type: text, label: Length (short or standard), default: short, optional: true}
+    settings:
+      # the tour TIAGo gives for a task (route grammar of the tour repo's route.py)
+      route: "diagram-alfred-game-puppet-once-robopreneur-education-closing@tv"
+      start_wait_s: 900      # how long TIAGo waits for a person to start the tour ("Hey Tiago, start the tour" or the dashboard)
+      max_duration_s: 3600
+      publish_places: true   # put the stops on chain, so the oracle can check TIAGo's position at each stop
+
+# The tour's stops. Place id = the tour's stop name with "." -> "_". xy (map frame, m) is null until the stop is
+# captured on TIAGo's map; the oracle checks TIAGo's position only at stops that have coordinates.
+places:
+  intro_entrance:          {label: "Lab entrance",                 waypoint: intro.entrance,          xy: null}
+  intro_working_room:      {label: "Working room",                 waypoint: intro.working_room,      xy: null}
+  intro_mech_workshop:     {label: "Mechanical workshop",          waypoint: intro.mech_workshop,     xy: null}
+  intro_elec_workshop:     {label: "Electronics workshop",         waypoint: intro.elec_workshop,     xy: null}
+  intro_multipurpose:      {label: "Multipurpose room",            waypoint: intro.multipurpose,      xy: null}
+  education_rosbot:        {label: "Education: ROSbot",            waypoint: education.rosbot,        xy: null}
+  education_arms:          {label: "Education: robot arms",        waypoint: education.arms,          xy: null}
+  education_botzo:         {label: "Education: Botzo",             waypoint: education.botzo,         xy: null}
+  game_table:              {label: "GAME table",                   waypoint: game.table,              xy: null}
+  alfred_desk:             {label: "Alfred",                       waypoint: alfred.desk,             xy: null}
+  once_microwave:          {label: "Fundacion ONCE",               waypoint: once.microwave,          xy: null}
+  puppet_tiago_vr:         {label: "PUPPET",                       waypoint: puppet.tiago_vr,         xy: null}
+  diagram_big_screen:      {label: "The CyPhy Life diagram",       waypoint: diagram.big_screen,      xy: null}
+  robopreneur_itrash_bin:  {label: "iTrash",                       waypoint: robopreneur.itrash_bin,  xy: null}
+  robopreneur_rodeo_stand: {label: "RODEO",                        waypoint: robopreneur.rodeo_stand, xy: null}
+  closing_tv:              {label: "Closing by the TV",            waypoint: closing.tv,              xy: null}
+  closing_door:            {label: "Closing by the door",          waypoint: closing.door,            xy: null}
+
+charging:
+  charge_below_pct: 0        # TIAGo charges on its own dock (PAL); it does not buy charging on RODEO

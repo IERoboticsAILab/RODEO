@@ -11,6 +11,7 @@ from rodeo_common.services_config import ConfigError, load_robot_config, parse_r
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PANTHER = os.path.join(HERE, "..", "..", "..", "..", "config", "panther", "services.yaml")
+TIAGO = os.path.join(HERE, "..", "..", "..", "..", "config", "tiago", "services.yaml")
 
 
 def base_cfg(**over):
@@ -157,3 +158,17 @@ def test_title_roundtrip_and_backward_compatible():
     assert "title" not in encode_task_description({}, "n")            # empty title left out
     assert parse_task_description('{"v":1,"params":{},"note":"n"}').title == ""
     assert parse_task_description("free text").title == ""
+
+
+def test_tiago_tour_example_is_valid_and_publishes_stops():
+    from rodeo_common.service_description import build_service_description
+    cfg = load_robot_config(TIAGO)
+    svc = cfg.service_for("Education", "GuidedTour")
+    assert cfg.robot == "tiago" and svc is not None and svc.place_params == []
+    d = build_service_description(cfg, svc)
+    assert "alfred_desk" in d["places"] and d["places"]["alfred_desk"]["xy"] is None   # stops, measured later
+    panther = load_robot_config(PANTHER)
+    pd = build_service_description(panther, panther.services[0])
+    assert set(pd["places"]) == set(panther.places)               # place params: unchanged
+    svc.settings = {k: v for k, v in svc.settings.items() if k != "publish_places"}
+    assert "places" not in build_service_description(cfg, svc)    # a fixed service without the opt-in: no places

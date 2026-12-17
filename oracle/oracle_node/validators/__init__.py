@@ -43,3 +43,4 @@ def registered() -> list:
 
 from . import charging  # noqa: E402,F401  (registers Energy/Charging)
 from . import delivery  # noqa: E402,F401  (registers Logistics/ItemTransport)
+from . import tour  # noqa: E402,F401  (registers Education/GuidedTour)

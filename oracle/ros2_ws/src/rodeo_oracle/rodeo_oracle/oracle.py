@@ -53,7 +53,8 @@ class RodeoOracle(Node):
     def __init__(self):
         super().__init__("oracle")
         self.declare_parameter("validators", ["Logistics/ItemTransport=validate/delivery",
-                                              "Energy/Charging=validate/charging"])
+                                              "Energy/Charging=validate/charging",
+                                              "Education/GuidedTour=validate/tour"])
         self.declare_parameter("validator_timeout_sec", 300.0)
         env_legacy = os.environ.get("LEGACY_PROOFS", "1") not in ("0", "false", "no")
         self.declare_parameter("legacy_proofs", env_legacy)
