@@ -24,6 +24,7 @@ setup(
             "oracle = rodeo_oracle.oracle:main",
             "delivery_validator = rodeo_oracle.delivery_validator:main",
             "charging_validator = rodeo_oracle.charging_validator:main",
+            "tour_validator = rodeo_oracle.tour_validator:main",
         ],
     },
 )

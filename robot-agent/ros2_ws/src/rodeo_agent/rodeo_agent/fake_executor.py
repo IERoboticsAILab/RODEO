@@ -3,6 +3,7 @@
 fake_executor - stands in for a robot's executor: serves rodeo/execute_task,
 "does" the task in a few seconds and writes a standard RODEO proof bag.
 
+A GuidedTour task records a short tour of the robot's places (oracle/validators/tour.py).
 For a task with pickup/dropoff places it records a delivery: drive to the
 pick-up place, announce, load (weight rises), drive to the drop-off place,
 announce, unload (weight falls). Poses use the places'
@@ -108,7 +109,9 @@ class FakeExecutor(Node):
             params = json.loads(g.params_json or "{}")
             log.info(f"task {g.task_id}: {g.category}/{g.task_type} {params}")
             with ProofWriter(g.proof_dir, g) as proof:
-                if "pickup" in params and "dropoff" in params:
+                if g.task_type == "GuidedTour":
+                    self._tour(gh, proof)
+                elif "pickup" in params and "dropoff" in params:
                     self._delivery(gh, proof, params)
                 else:
                     self._generic(gh, proof)
@@ -178,6 +181,27 @@ class FakeExecutor(Node):
         self._hold(proof, drop, kg)
         self._hold(proof, drop, 0.0)
         proof.event(TaskEvent.DEPART, place=p["dropoff"])
+
+    def _tour(self, gh, proof):
+        """A guided tour (Education/GuidedTour): started by a person, then at each of the robot's
+        first four places ARRIVE, SAY, DEPART, then NOTE tour_complete (oracle/validators/tour.py)."""
+        self._stage(gh, "waiting_start", "waiting for a person to start the tour")
+        time.sleep(1.0)
+        proof.event(TaskEvent.CONFIRM, actor="fake operator")
+        stops = list(self.places)[:4]
+        line = ("Welcome to this stop of the fake tour, where a robot explains a research project "
+                "to the visitors standing in front of it. ") * 2
+        for pid in stops:
+            self._stage(gh, "at_stop", pid)
+            xy = self.places[pid].xy
+            if xy:
+                proof.pose(xy[0], xy[1])
+            proof.event(TaskEvent.ARRIVE, place=pid)
+            for _ in range(2):
+                time.sleep(self.leg / 2)
+                proof.event(TaskEvent.SAY, place=pid, text=line)
+            proof.event(TaskEvent.DEPART, place=pid)
+        proof.event(TaskEvent.NOTE, text="tour_complete")
 
     def _generic(self, gh, proof):
         self._stage(gh, "working", "generic task")

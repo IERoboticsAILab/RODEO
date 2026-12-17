@@ -205,3 +205,102 @@ def test_expiry_sweeper_expires_overdue_task():
     chain = _sweeper_chain(True)
     assert chain.expire_overdue() == [(1, 123)]
     assert chain.sent == [("expire", 1)]
+
+
+# ---------------------------------------------------------------- Education/GuidedTour (TIAGo's tour)
+TCFG = load_robot_config(os.path.join(HERE, "..", "..", "robot-agent", "config", "tiago", "services.yaml"))
+TDESC = encode_service_description(TCFG, TCFG.services[0])
+TSTOPS = ["diagram_big_screen", "alfred_desk", "game_table", "closing_tv"]
+LINE = "This is a sentence of the tour that TIAGo says at this stop for the visitors " * 2   # 30 words
+
+
+def tour_task(**kw):
+    d = dict(id=9, description="Lab tour", category="Education", task_type="GuidedTour", executor=TCFG.wallet)
+    d.update(kw)
+    return NS(**d)
+
+
+def tour_proof(stops=TSTOPS, start=True, complete=True, say_every=True, poses=None, dt_stop=30):
+    """A tour: CONFIRM start, then per stop ARRIVE, SAY x2, DEPART; NOTE tour_complete."""
+    p = RodeoProof()
+    p.manifests.append(NS(format_version=1, task_id=9, executor=TCFG.wallet, robot="tiago",
+                          category="Education", task_type="GuidedTour", params_json=json.dumps({"level": "short"})))
+    t = T0
+    def add(type_, place="", text="", actor=""):
+        p.events.append(Event(t, type_, place, text, actor)); p.log_times.append(t)
+    if start:
+        add("confirm", actor="operator")
+    for i, s in enumerate(stops):
+        t += 1
+        if poses and s in poses:
+            p.poses.append((t, *poses[s])); p.log_times.append(t)
+        add("arrive", s)
+        if say_every or i == 0:
+            for _ in range(2):
+                t += dt_stop / 3
+                add("say", s, LINE)
+        t += 1
+        add("depart", s)
+    if complete:
+        t += 1
+        add("note", text="tour_complete")
+    return p
+
+
+def trun(p, t=None, **env):
+    t = t or tour_task()
+    old = {k: os.environ.get(k) for k in env}
+    os.environ.update({k: str(v) for k, v in env.items()})
+    try:
+        end = max(p.log_times) + 1
+        v = check_rodeo_proof(t, p, (T0 - 1, end), TDESC, sha_ok=True, reused_by=None, tolerance_s=5,
+                              clock_check="duration")
+        if v.ok:
+            sub = validator_for(t.category, t.task_type)(NS(task=t, proof=p, service_desc=TDESC, settings=None))
+            v.lines += sub.lines
+            v.ok, v.reason = sub.ok, sub.reason
+        return v
+    finally:
+        for k, val in old.items():
+            os.environ.pop(k) if val is None else os.environ.__setitem__(k, val)
+
+
+def test_tour_description_publishes_stops():
+    assert '"closing_tv"' in TDESC and '"alfred_desk"' in TDESC
+    assert validator_for("Education", "GuidedTour") is not None
+
+
+def test_good_stationary_tour_passes():
+    v = trun(tour_proof())
+    assert v.ok, v.lines
+    assert any("position not checked" in l for l in v.lines)
+
+
+@pytest.mark.parametrize("kw, reason", [
+    (dict(start=False), "not started by a person"),
+    (dict(complete=False), "did not complete"),
+    (dict(say_every=False), "did not speak at every stop"),
+    (dict(stops=["alfred_desk", "closing_tv"]), "too few tour stops"),
+    (dict(stops=["alfred_desk", "kitchen", "game_table", "closing_tv"]), "not one of the tour's stops"),
+    (dict(dt_stop=3), "too short"),
+])
+def test_bad_tours_rejected(kw, reason):
+    v = trun(tour_proof(**kw))
+    assert not v.ok and reason in v.reason, (v.reason, v.lines)
+
+
+def test_tour_positions_checked_when_measured():
+    import copy
+    cfg = copy.deepcopy(TCFG)
+    cfg.places["alfred_desk"].xy = [1.0, 2.0]
+    desc = encode_service_description(cfg, cfg.services[0])
+    t = tour_task()
+    for pose, ok in (((1.3, 2.2), True), ((3.0, 2.0), False)):
+        p = tour_proof(poses={"alfred_desk": pose})
+        sub = validator_for("Education", "GuidedTour")(NS(task=t, proof=p, service_desc=desc, settings=None))
+        assert sub.ok == ok, sub.lines
+
+
+def test_tour_require_positions():
+    v = trun(tour_proof(), TOUR_REQUIRE_POSITIONS=1)
+    assert not v.ok and "no coordinates" in v.reason

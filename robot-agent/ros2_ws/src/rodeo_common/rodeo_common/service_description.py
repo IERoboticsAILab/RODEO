@@ -12,7 +12,9 @@ When the agent registers a service it writes, instead of free text:
 This makes the chain the single source both org-web (to render the task form)
 and the oracle (to check poses against places) read from, with no robot-specific
 configuration of their own. ``places`` is only included when the service has a
-place parameter; the executor-specific ``waypoint`` names are not published.
+place parameter, or sets ``publish_places: true`` in its settings (a fixed route,
+e.g. TIAGo's tour, whose stops the oracle checks); the executor-specific
+``waypoint`` names are not published.
 """
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ def build_service_description(robot: RobotConfig, service: ServiceSpec) -> dict:
         "params": {p.name: _param_json(p) for p in service.params.values()},
         "settings": service.settings,
     }
-    if service.place_params:
+    if service.place_params or service.settings.get("publish_places"):
         d["places"] = {pid: {"label": pl.label, "xy": pl.xy} for pid, pl in robot.places.items()}
     return d
 

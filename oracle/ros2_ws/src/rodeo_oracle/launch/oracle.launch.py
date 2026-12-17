@@ -20,7 +20,10 @@ def generate_launch_description():
              namespace=ns, output="screen"),
         Node(package="rodeo_oracle", executable="charging_validator", name="charging_validator",
              namespace=ns, output="screen"),
+        Node(package="rodeo_oracle", executable="tour_validator", name="tour_validator",
+             namespace=ns, output="screen"),
         Node(package="rodeo_oracle", executable="oracle", name="oracle", namespace=ns, output="screen",
              parameters=[{"validators": ["Logistics/ItemTransport=validate/delivery",
-                                         "Energy/Charging=validate/charging"]}]),
+                                         "Energy/Charging=validate/charging",
+                                         "Education/GuidedTour=validate/tour"]}]),
     ])

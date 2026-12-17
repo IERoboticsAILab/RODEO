@@ -82,6 +82,7 @@ Chosen by the task's category and task type. The rules live in
 |---|---|---|
 | Energy / Charging | `charging.py` | a complete session (start and end) for the robot that posted and paid for the task; energy integrated from the station's voltage and current samples at least the service's `min_wh`; active charging seen |
 | Logistics / ItemTransport | `delivery.py` | arrived at the pick-up, then the drop-off place, within `DELIVERY_PLACE_RADIUS_M` of the places in the service's on-chain description; a package was loaded at pick-up, carried and unloaded at drop-off (deck weight: at least `DELIVERY_MIN_PACKAGE_KG`, default 10 g; `DELIVERY_WEIGHT_TOL_KG`, at most half the package; within ±50 % of the declared weight if given, `DELIVERY_DECLARED_TOL_FRAC`). No recipient confirmation is needed |
+| Education / GuidedTour | `tour.py` | started by a person at the robot (CONFIRM with an actor before the first stop); ARRIVE at at least `TOUR_MIN_STOPS` (3) different stops of the service, each one of its places; spoke at every stop and at least `TOUR_MIN_WORDS` (150) words; `tour_complete` NOTE after the last stop; at least `TOUR_MIN_DURATION_S` (60 s); at stops with coordinates on chain, the pose within `TOUR_PLACE_RADIUS_M` (1 m); stops without coordinates are reported, or rejected with `TOUR_REQUIRE_POSITIONS=1` |
 
 A new service gets a validator by:
 

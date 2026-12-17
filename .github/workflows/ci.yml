@@ -94,6 +94,10 @@ jobs:
       - name: End to end on Ganache
         run: E2E_TAG=ci quick-start/e2e.sh
 
+      # The same for TIAGo's guided tour (Education/GuidedTour, oracle/validators/tour.py).
+      - name: End to end on Ganache (TIAGo's tour)
+        run: E2E_TAG=ci E2E_ROBOT=tiago quick-start/e2e.sh
+
   deploy:
     name: Deploy to colossus
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
