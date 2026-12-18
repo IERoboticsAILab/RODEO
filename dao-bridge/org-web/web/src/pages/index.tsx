@@ -19,7 +19,7 @@ export default function Home() {
     await mutateFunds();
   }
   const taskCount = data?.allTasks?.length ?? 0;
-  const serviceCount = data?.allServices?.length ?? 0;
+  const serviceCount = (data?.allServices ?? []).filter((s: { active: boolean }) => s.active).length;   // active only: old copies stay on chain
   
   async function handleServiceAction(
   id: number | string,
