@@ -22,6 +22,16 @@ function priceLabel(row: ServiceRow): string {
   return "0";
 }
 
+// A robot's agent can't edit a service on chain: a changed service is registered again and the old
+// copy deactivated. Hide those outdated copies (inactive, same creator and kind as an active one); a
+// service that is only switched off, with no newer copy, stays visible.
+export function withoutOutdated<T extends ServiceRow>(rows: T[]): { rows: T[]; hidden: number } {
+  const kind = (r: T) => `${(r.creator || r.owner || "").toLowerCase()}|${r.serviceCategory}|${r.serviceType}`;
+  const live = new Set(rows.filter(r => r.active).map(kind));
+  const shown = rows.filter(r => r.active || !live.has(kind(r)));
+  return { rows: shown, hidden: rows.length - shown.length };
+}
+
 // colors
 const YES_BG = "#a1d99b";
 const NO_BG  = "#fc9272";
@@ -38,6 +48,7 @@ export default function ServiceTable({
   rows: ServiceRow[];
   onAction?: (id: number, action: "remove" | "activate" | "busy-on" | "busy-off") => void;
 }) {
+  const { rows: shown, hidden } = withoutOutdated(rows);
   return (
     <div className="card overflow-x-auto">
       <table className="table">
@@ -55,7 +66,7 @@ export default function ServiceTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
+          {shown.map((row) => {
             const activeAction  = row.active ? "remove" : "activate";
             const activeLabel  = row.active ? "Deactivate" : "Activate";
             const busyAction = row.busy ? "busy-off" : "busy-on";
@@ -93,6 +104,11 @@ export default function ServiceTable({
           })}
         </tbody>
       </table>
+      {hidden ? (
+        <p className="text-xs opacity-60 px-3 py-2">
+          {hidden} outdated {hidden === 1 ? "version" : "versions"} of these services hidden (replaced on chain when a robot updated its service).
+        </p>
+      ) : null}
     </div>
   );
 }
